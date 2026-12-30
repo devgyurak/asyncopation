@@ -18,6 +18,8 @@ from unittest import mock
 from asyncopation.drivers.passwords import PasswordCallError, PasswordFunction, interrupted_call
 from tests.support.passwords import RecordingPassword
 
+MYSQL_ENGINE = "django.db.backends.mysql"
+
 
 class SwallowingPassword:
     """A password function that catches its cancellation, and then returns or raises."""
@@ -214,6 +216,23 @@ async def _log_in(answer: Any) -> Any:
     return await auth.sha256_password_auth(_TlsPeer(answer), None)
 
 
+async def report_of_a_wrong_setting(environment: Any) -> str:
+    """For the first open of a database whose settings are refused when they are read."""
+    from asyncopation.connection import configure
+    from asyncopation.connection.lifecycle import ensure_driver
+
+    environment.override(
+        "default", ENGINE=MYSQL_ENGINE, PASSWORD=_SECRET.decode(), OPTIONS={"unknown": 1}
+    )
+    del environment
+    configure()
+
+    async def attempt() -> None:
+        await ensure_driver("default")
+
+    return await _report_of(attempt)
+
+
 async def report_of_a_failed_login(
     kind: str, how: str, settings: Mapping[str, Any], end: str
 ) -> str:
@@ -225,6 +244,8 @@ async def report_of_a_failed_login(
         _point_to(driver, port if end == "deadline" else 1)
         if how == "pool":
             driver._probe = _probed
+        if how == "connection-class":
+            driver._config.pool_kwargs["connection_class"] = _project_connection_class()
 
         async def attempt() -> None:
             async with asyncio.timeout(0.2 if end == "deadline" else 5):
@@ -265,6 +286,17 @@ async def borrow_closed_during_a_call(kind: str) -> ClosedBorrow:
             await asyncio.wait([borrow], timeout=5.0)
             seconds = time.perf_counter() - started
     return ClosedBorrow(seconds, borrow.exception(), len(world.connections) - opened)
+
+
+def _project_connection_class() -> Any:
+    import psycopg
+
+    class ProjectConnection(psycopg.AsyncConnection):
+        @classmethod
+        async def connect(cls, conninfo: str = "", **kwargs: Any) -> Any:
+            return await super().connect(conninfo, **kwargs)
+
+    return ProjectConnection
 
 
 async def _probed(password: Any) -> Any:
@@ -365,6 +397,23 @@ def plain_logging() -> Generator[None]:
     finally:
         logging.setLogRecordFactory(factory)
         logging.makeLogRecord = make
+
+
+@contextlib.contextmanager
+def factory_that_adds(error: BaseException) -> Generator[None]:
+    """A record factory around the one in place, as of a library, that adds ``error`` to every record."""
+    found: Any = logging.getLogRecordFactory()
+
+    def adding(*args: Any, **kwargs: Any) -> logging.LogRecord:
+        record = found(*args, **kwargs)
+        record.exc_info = (type(error), error, error.__traceback__)
+        return record
+
+    logging.setLogRecordFactory(adding)
+    try:
+        yield
+    finally:
+        logging.setLogRecordFactory(found)
 
 
 def _original_make_log_record(dict: Mapping[str, object]) -> logging.LogRecord:

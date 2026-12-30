@@ -17,8 +17,10 @@ from tests.support.password_calls import (
     CountingUserDict,
     UnhashableFactory,
     depth_after_borrowed_factories,
+    factory_that_adds,
     observer_that_fails_beside,
     plain_logging,
+    report_of_a_wrong_setting,
 )
 from tests.support.passwords import (
     ArgsNoneError,
@@ -821,3 +823,24 @@ def test_a_record_factory_that_cannot_be_hashed_is_wrapped():
     # then
     assert installed is not factory
     assert factory.made == 1
+
+
+async def test_what_another_factory_adds_to_a_record_is_searched_too(caplog):
+    # given: the factory of a library calls ours and then changes the record
+    install_password_log_filter()
+    error = await marked_password_error("token-secret-added")
+    # when
+    with factory_that_adds(error):
+        logging.getLogger("django.request").error("failed")
+    # then
+    assert "token-secret-added" not in caplog.text
+    assert "the password function failed with ValueError" in caplog.text
+
+
+async def test_the_report_of_a_wrong_setting_does_not_show_the_password_beside_it(fake):
+    # when
+    report = await report_of_a_wrong_setting(fake)
+    # then
+    assert "unknown" in report
+    assert "_prepare" in report
+    assert "se-cret" not in report

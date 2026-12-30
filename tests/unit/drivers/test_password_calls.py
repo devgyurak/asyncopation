@@ -194,7 +194,13 @@ async def test_the_report_of_a_refused_oracle_login_does_not_show_the_password(s
 )
 @pytest.mark.parametrize(
     ("kind", "how"),
-    [("postgresql", "first"), ("mysql", "first"), ("mysql", "pool"), ("oracle", "first")],
+    [
+        ("postgresql", "first"),
+        ("postgresql", "connection-class"),
+        ("mysql", "first"),
+        ("mysql", "pool"),
+        ("oracle", "first"),
+    ],
 )
 async def test_the_report_of_a_failed_login_does_not_show_the_password(kind, how, settings, end):
     # when

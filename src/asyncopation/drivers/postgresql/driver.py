@@ -244,7 +244,7 @@ class PostgresDriver:
             if original is None:
                 _raise_connect_error(exc)
         except BaseException as exc:
-            clear_library_frames(exc, "psycopg")
+            _clear_login_frames(exc)
             raise
         if original is not None:
             try:
@@ -307,6 +307,14 @@ async def _close_failed_pool(
             password.forget()
 
 
+def _clear_login_frames(exc: BaseException) -> None:
+    """Below the caller's frame, where a ``connection_class`` of the project has the arguments with the
+    password too, and those of psycopg in the errors behind ``exc``."""
+    if exc.__traceback__ is not None:
+        traceback.clear_frames(exc.__traceback__.tb_next)
+    clear_library_frames(exc, "psycopg")
+
+
 def _raise_connect_error(exc: BaseException) -> NoReturn:
     """``raise_mapped`` for an error of psycopg's ``connect()`` or of ``getconn()``, called by the
     ``except`` clause that caught it. The library keeps these errors, and through their tracebacks
@@ -321,9 +329,7 @@ def _raise_connect_error(exc: BaseException) -> NoReturn:
       a version of the pool sets one (3.3 raises it with none).
     """
     try:
-        if exc.__traceback__ is not None:
-            traceback.clear_frames(exc.__traceback__.tb_next)  # below the caller's
-        clear_library_frames(exc, "psycopg")  # and of the errors behind it
+        _clear_login_frames(exc)
         if exc.__suppress_context__ and isinstance(exc.__context__, PoolTimeout):
             exc.__context__.__traceback__ = exc.__context__.__context__ = None
         raise_mapped(exc, psycopg)

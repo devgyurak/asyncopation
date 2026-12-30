@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=208b1368183b -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=cb88ff3f19b9 -->
 # Instalação e configuração
 
 ## Instalação
@@ -330,9 +330,8 @@ não precisa de nenhuma chave extra em `OPTIONS` é tudo o que falta.
   suporte.
 - No MySQL e no MariaDB, o asyncmy chama a função sob o lock do pool, então uma função lenta segura
   cada empréstimo do alias, também quando as conexões estão ociosas; um cache na função evita isso. Um
-  `close()` que roda enquanto um empréstimo espera pela função pode esperar até 20 segundos (a espera
-  em andamento padrão de 10 segundos e duas tentativas de esvaziamento de 5 segundos) e depois lança
-  `TimeoutError`; com `kill_on_cancel`, a limpeza dele espera até 5 segundos a mais.
-- No PostgreSQL, um `close()` com uma tarefa worker do pool ainda chamando a função espera no máximo 5 segundos e
-  retorna enquanto a chamada pode continuar até o timeout do pool; uma conexão que ele abre depois é fechada e
-  o erro dela não é guardado.
+  `close()` que roda enquanto um empréstimo espera pela função cancela essa chamada, e o empréstimo recebe um
+  `OperationalError`.
+- `close()` espera por uma função que demora para fazer a limpeza depois do seu cancelamento: até 5 segundos no
+  PostgreSQL, onde a função depois termina por conta própria, sem fazer login. A função não deve chamar `uncancel()` na
+  tarefa que a executa, que não é dela.

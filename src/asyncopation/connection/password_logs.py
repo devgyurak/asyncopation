@@ -324,8 +324,10 @@ class PasswordErrorLogFilter(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         global _last
-        if not passwords.any_failure() or _last() is record:
-            return True  # nothing to find, or the record factory's wrapper has seen it just now
+        if not passwords.any_failure():
+            return True
+        if _last() is record and _is_ours(logging.getLogRecordFactory()):
+            return True  # searched by our record factory, and no other one has added to it since
         try:
             return self._filter(record)
         except Exception:

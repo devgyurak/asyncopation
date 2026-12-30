@@ -338,9 +338,8 @@ needs no extra `OPTIONS` key is all that is needed.
   supported.
 - On MySQL and MariaDB asyncmy calls the function under the pool's lock, so a slow function holds up
   every borrow of the alias, also when connections are idle; a cache in the function avoids that. A
-  `close()` that runs while a borrow waits for the function can wait up to 20 seconds (the default
-  10-second in-flight wait and two 5-second drain attempts) and then raises `TimeoutError`; with
-  `kill_on_cancel`, its cleanup waits up to 5 seconds more.
-- On PostgreSQL a `close()` with a pool worker still calling the function waits at most 5 seconds and
-  returns while the call may go on until the pool timeout; a connection it opens later is closed and
-  its error is not stored.
+  `close()` that runs while a borrow waits for the function cancels that call, and the borrow gets an
+  `OperationalError`.
+- `close()` waits for a function that takes long to clean up after its cancellation: up to 5 seconds on
+  PostgreSQL, where the function then finishes on its own without a login. The function must not call
+  `uncancel()` on the task that runs it, which is not its own.

@@ -22,6 +22,7 @@ from asyncopation.connection import engines, registry
 from asyncopation.connection.password_logs import install_for
 from asyncopation.connection.registry import AliasConfig
 from asyncopation.drivers.base import AsyncDriver
+from asyncopation.drivers.errors import clear_library_frames
 
 logger = logging.getLogger("asyncopation.connection")
 
@@ -66,7 +67,10 @@ def configure() -> None:
     databases = configured_databases()
     install_for(databases.values())
     for alias, settings_dict in databases.items():
-        new[alias] = _prepare(alias, settings_dict, use_tz, time_zone)
+        new[alias] = config = _prepare(alias, settings_dict, use_tz, time_zone)
+        if config.error is not None:
+            # It is raised at the first open, and an error report shows the settings in our frames.
+            clear_library_frames(config.error, "asyncopation")
     registry.set_configs(new)
 
 

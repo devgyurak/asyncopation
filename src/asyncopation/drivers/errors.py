@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import functools
 import traceback
-from types import ModuleType
+from types import FrameType, ModuleType
 from typing import NoReturn
 
 from django.db import (
@@ -78,24 +78,37 @@ def raise_as(exc: BaseException, mapped: BaseException | None) -> NoReturn:
         del exc, mapped
 
 
-def clear_frames(exc: BaseException) -> None:
-    """Empty the finished frames below the caller's in the traceback of ``exc`` and of its causes.
+def clear_library_frames(exc: BaseException, library: str) -> None:
+    """Empty the frames of ``library``, and those below them, in the tracebacks of ``exc``, of its
+    causes and of its contexts.
 
-    For the ``except`` clause around a library's ``connect()``: its frames hold the password, and an
-    error report of Django (``ADMINS``) shows the variables of every frame. The context is left
-    alone: it may be an error that the project was handling.
+    For an error of a login: the library's frames hold the password (arguments, the packet to send),
+    and an error report of Django shows the variables of every frame. The frames of the project keep
+    theirs, also those of an error that it was handling, which is a context of this one.
     """
+    pending: list[BaseException] = [exc]
     seen: set[int] = set()
-    below = None if exc.__traceback__ is None else exc.__traceback__.tb_next
-    current: BaseException | None = exc
     try:
-        while current is not None and id(current) not in seen:
+        while pending:
+            current = pending.pop()
+            if id(current) in seen:
+                continue
             seen.add(id(current))
-            traceback.clear_frames(below)
-            current = current.__cause__
-            below = None if current is None else current.__traceback__
+            frames = current.__traceback__
+            while frames is not None and not _is_of(frames.tb_frame, library):
+                frames = frames.tb_next
+            traceback.clear_frames(frames)
+            pending.extend(
+                error for error in (current.__cause__, current.__context__) if error is not None
+            )
     finally:
-        del exc, current, below
+        del exc, pending
+        current = frames = None
+
+
+def _is_of(frame: FrameType, library: str) -> bool:
+    name = str(frame.f_globals.get("__name__"))
+    return name == library or name.startswith(f"{library}.")
 
 
 def raise_mapped(exc: BaseException, dbapi: ModuleType) -> NoReturn:

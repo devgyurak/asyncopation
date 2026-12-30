@@ -264,11 +264,12 @@ async def test_a_borrow_passes_a_timeout_of_the_network_on(monkeypatch):
     # given
     async with opened() as (driver, _world):
         grow_old(driver, 10_000)
-        monkeypatch.setattr(oracledb, "connect_async", refused_by_the_network)
-        # when / then
-        with pytest.raises(TimeoutError, match="ETIMEDOUT"):
-            async with driver.connection():
-                pass
+        # when / then: undone here, before `opened()` puts the real function back
+        with monkeypatch.context() as patch:
+            patch.setattr(oracledb, "connect_async", refused_by_the_network)
+            with pytest.raises(TimeoutError, match="ETIMEDOUT"):
+                async with driver.connection():
+                    pass
 
 
 async def test_an_error_of_python_in_the_health_check_is_raised():

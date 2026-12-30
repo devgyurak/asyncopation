@@ -55,7 +55,7 @@ query outside a transaction.
 `ASYNCOPATION["password"]` takes an [async password function](setup.md#passwords-from-a-function) called for every connection the driver opens,
 including the first connection of `open()`. It wins over `PASSWORD` and over `OPTIONS["password"]`; `OPTIONS["access_token"]` is refused beside it, and so is a `NAME` connect string that
 contains credentials such as `user/password@host:1521/service`. With `USER` empty, python-oracledb would also read a name with a slash (`user/password`, `host:1521/service`) as credentials, so set
-`USER` and put the address in `NAME` (`host/service`, `host:1521/service` and `//host/service` work with `USER` set; a URL with `tcp://`, `tcps://` or a leading `//` whose query value contains `@`, such as `tcps://h/s?ssl_server_cert_dn="CN=a@b"`, and a valid connect descriptor are accepted). OAuth or OCI access tokens are not supported in its place.
+`USER` and put the address in `NAME` (`host/service`, `host:1521/service` and `//host/service` work with `USER` set; a URL with `tcp://`, `tcps://` or a leading `//` whose query value contains `@`, such as `tcps://h/s?ssl_server_cert_dn="CN=a@b"`, and a valid connect descriptor are accepted; a URL of another scheme, such as `config-file://` or `ldap://`, is refused beside the function). OAuth or OCI access tokens are not supported in its place.
 
 **Host names:** python-oracledb looks the host name up with a blocking call each time it opens a connection, and the event loop stands still for
 that long. An IP address or a resolver on the same machine avoids it. With TLS the certificate has to match what you write. If `NAME` is an

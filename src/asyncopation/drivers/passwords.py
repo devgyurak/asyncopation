@@ -25,14 +25,19 @@ __all__ = [
     "PasswordFunction",
     "any_failure",
     "check_password_function",
+    "contents",
     "interrupted_call",
     "is_generated_timeout",
     "is_password_error",
     "password_error",
     "password_error_summary",
+    "raise_carried",
     "raise_password_error",
 ]
 
+_MARKED = (
+    object()
+)  # the value of a mark: an exception that answers to every attribute has none of it
 _MARK = "_asyncopation_password_error"
 _TIMEOUT_MARK = "_asyncopation_password_generated_timeout"
 _INTERRUPTED = "_asyncopation_password_interrupted"  # on the CancelledError of an outer deadline
@@ -51,12 +56,12 @@ def _mark(error: BaseException, *marks: str) -> None:
     _failures = True
     with contextlib.suppress(AttributeError, TypeError):
         for mark in marks:
-            object.__setattr__(error, mark, True)
+            object.__setattr__(error, mark, _MARKED)
 
 
 def _has_mark(error: BaseException, mark: str = _MARK) -> bool:
     try:
-        return getattr(error, mark, False) is True  # a proxy may have an answer for every name
+        return getattr(error, mark, None) is _MARKED
     except Exception:
         return False
 
@@ -176,9 +181,11 @@ class PasswordFunction:
         _mark(error, _MARK, _TIMEOUT_MARK)
         return error
 
-    def _stopped_error(self) -> RuntimeError:
-        error = RuntimeError(
-            f"the connection pool of {self.alias!r} was closed before the password function "
+    def _stopped_error(self) -> Exception:
+        from django.db import OperationalError
+
+        error = OperationalError(
+            f"the connection pool of {self.alias!r} is closed: it was before the password function "
             f"{self._name} gave a password"
         )
         _mark(error, _MARK)
@@ -217,7 +224,7 @@ class PasswordFunction:
                 if id(current) in seen:
                     continue
                 seen.add(id(current))
-                current.with_traceback(None)
+                BaseException.with_traceback(current, None)
                 pending.extend(
                     item
                     for item in (current.__cause__, current.__context__, *current.args)
@@ -253,7 +260,9 @@ class PasswordFunction:
         cancelled_before = task.cancelling() if task is not None else 0
         if cancelled_before:
             await asyncio.sleep(0)
-        deadline = asyncio.timeout(self.timeout)
+        loop = asyncio.get_running_loop()
+        limit = loop.time() + self.timeout
+        deadline = asyncio.timeout_at(limit)
         result: Any = None
         failure: BaseException | None = None
         try:
@@ -281,10 +290,13 @@ class PasswordFunction:
                         await asyncio.sleep(0)  # a cancel that was not delivered yet is raised here
                     except asyncio.CancelledError as exc:
                         failure = exc
+                # It may be the function's own, with a text of its own: no log shows it.
+                _mark(failure, _MARK)
                 with contextlib.suppress(AttributeError, TypeError):
                     object.__setattr__(failure, _INTERRUPTED, self.timeout_error())
                 raise failure
-            if deadline.expired():
+            # The event loop may resume the function before it runs the callback of the deadline.
+            if self._stopped or deadline.expired() or loop.time() >= limit:
                 failure = self._stopped_error() if self._stopped else self.timeout_error()
             elif failure is None:
                 failure = self._refused(result)
@@ -330,9 +342,9 @@ def password_error(exc: BaseException) -> BaseException | None:
 def raise_password_error(error: BaseException) -> NoReturn:
     """Raise ``error`` itself, keeping its cause, context, suppression flag and traceback.
 
-    Call it outside an ``except`` block (the carrier must not be the active exception). The
-    attributes are restored in ``finally`` because raising inside a caller's own ``except``
-    block would otherwise replace the function's ``__context__`` with the caller's exception.
+    The attributes are restored in ``finally`` because raising inside an ``except`` block (of the
+    driver, for the carrier, or of the caller) would otherwise replace the function's
+    ``__context__`` with the exception that is being handled there.
     A ``CancelledError`` the function raised while the task was not cancelled is wrapped in an
     ``OperationalError`` so that it is an error, not a cancellation.
     """
@@ -355,6 +367,16 @@ def raise_password_error(error: BaseException) -> NoReturn:
             error.__context__ = context
             error.__suppress_context__ = suppressed
         del error, cause, context, suppressed
+
+
+def raise_carried(exc: BaseException) -> None:
+    """Raise the function's own error if ``exc`` carries one."""
+    error = password_error(exc)
+    if error is not None:
+        try:
+            raise_password_error(error)
+        finally:
+            del exc, error
 
 
 def interrupted_call(exc: BaseException) -> TimeoutError | None:
@@ -410,18 +432,32 @@ def _password_failure(exc: BaseException) -> BaseException | None:
                     pending.append(argument)
             if issubclass(kind, BaseExceptionGroup):
                 pending.extend(current.exceptions)
-            if current.__cause__ is not None:
-                pending.append(current.__cause__)
             if current.__context__ is not None:
                 pending.append(current.__context__)
-        elif issubclass(kind, Mapping):
-            with contextlib.suppress(Exception):
-                pending.extend(current.keys())
-                pending.extend(current.values())
+            if current.__cause__ is not None:  # looked at first
+                pending.append(current.__cause__)
         else:
-            with contextlib.suppress(Exception):
-                pending.extend(current)
+            pending.extend(contents(current))
     return None
+
+
+def contents(container: Any) -> list[Any]:
+    """The items of ``container``, with the keys and values of a mapping; none when reading it fails.
+
+    A subclass of a builtin type is read as that type, without the methods of the subclass: it may
+    belong to a log record that has nothing to do with a password.
+    """
+    kind = type(container)
+    with contextlib.suppress(Exception):
+        if issubclass(kind, dict):
+            return [*dict.keys(container), *dict.values(container)]
+        for builtin in (list, tuple, set, frozenset, deque):
+            if issubclass(kind, builtin):
+                return list(builtin.__iter__(container))
+        if issubclass(kind, Mapping):
+            return [*container.keys(), *container.values()]
+        return list(container)
+    return []
 
 
 def is_generated_timeout(exc: BaseException) -> bool:

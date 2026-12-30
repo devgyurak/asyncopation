@@ -8,19 +8,21 @@ import functools
 import logging
 import sys
 import time
-from collections.abc import Generator, Mapping
+from collections import UserDict
+from collections.abc import AsyncGenerator, Generator, Mapping
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest import mock
 
 from asyncopation.drivers.passwords import PasswordCallError, PasswordFunction, interrupted_call
+from tests.support.passwords import RecordingPassword
 
 
 class SwallowingPassword:
     """A password function that catches its cancellation, and then returns or raises."""
 
-    def __init__(self, error: Exception | None = None) -> None:
+    def __init__(self, error: BaseException | None = None) -> None:
         self.error = error
         self.started = asyncio.Event()
         self.swallowed = False
@@ -49,8 +51,10 @@ async def outcome_of_a_cancelled_call(function: SwallowingPassword) -> BaseExcep
     task = asyncio.create_task(PasswordFunction("default", function, timeout=10.0)())
     await function.started.wait()
     task.cancel()
-    await asyncio.wait([task])
-    return asyncio.CancelledError() if task.cancelled() else task.exception() or task.result()
+    try:
+        return await task
+    except asyncio.CancelledError as exc:
+        return exc
 
 
 async def cause_under_an_outer_deadline(function: SwallowingPassword) -> BaseException | None:
@@ -144,24 +148,210 @@ def traced(error: Exception) -> Exception:
         return error
 
 
-async def report_of_a_refused_oracle_login(settings: Mapping[str, Any]) -> str:
-    """The HTML report of Django for a login that python-oracledb refuses, with the variables of every frame."""
+# As a module of the library, since only the frames of the library lose their variables. The error of the login comes
+# from another one that was not named as its cause.
+_REFUSING_LIBRARY = """
+import asyncio
+
+async def refuse(**kwargs):
+    await asyncio.sleep(0)
+    try:
+        await send(kwargs["password"])
+    except ConnectionError:
+        raise Refused("login refused")
+
+async def send(data):
+    raise ConnectionError("closed by the server")
+"""
+
+
+def _refusing(module: str, error: type[Exception]) -> Any:
+    namespace: dict[str, Any] = {"__name__": module, "Refused": error}
+    exec(_REFUSING_LIBRARY, namespace)
+    return namespace["refuse"]
+
+
+async def _report_of(attempt: Any) -> str:
+    """The HTML report of Django for the error of ``attempt()``, with the variables of every frame."""
     from django.views.debug import ExceptionReporter
 
-    from asyncopation.drivers.oracle import driver as driver_module
+    try:
+        await attempt()
+    except Exception:
+        return ExceptionReporter(None, *sys.exc_info()).get_traceback_html()
+    raise AssertionError("the login must be refused")
 
-    async def refuse(**kwargs: Any) -> Any:
-        await asyncio.sleep(0)
-        raise driver_module.oracledb.DatabaseError("ORA-01017: refused")
+
+async def report_of_a_refused_oracle_login(settings: Mapping[str, Any]) -> str:
+    from asyncopation.drivers.oracle import driver as driver_module
 
     driver = driver_module.OracleDriver.from_settings("default", dict(settings), use_tz=True)
     del settings  # this frame is in the report
+    refuse = _refusing("oracledb.fake", driver_module.oracledb.DatabaseError)
     with mock.patch.object(driver_module.oracledb, "connect_async", refuse):
-        try:
+        return await _report_of(driver.open)
+
+
+_SECRET = b"se-cret"  # not written in a frame's line of code, which a report shows too
+
+
+class _TlsPeer:
+    """The connection that asyncmy's ``auth.py`` gets, over TLS: the password is sent as it is."""
+
+    _secure = True
+
+    def __init__(self, answer: Any) -> None:
+        self._password = _SECRET
+        self.read_packet = answer
+
+    def write_packet(self, data: bytes) -> None:
+        return None
+
+
+async def _log_in(answer: Any) -> Any:
+    from asyncmy import auth
+
+    return await auth.sha256_password_auth(_TlsPeer(answer), None)
+
+
+async def report_of_a_failed_login(
+    kind: str, how: str, settings: Mapping[str, Any], end: str
+) -> str:
+    """The real library of ``kind`` against a server that is not there (``end="refused"``), or that accepts the
+    connection and never answers, under a deadline of the project (``end="deadline"``)."""
+    driver = _driver_of(kind, settings)
+    del settings
+    async with silent_port() as port:
+        _point_to(driver, port if end == "deadline" else 1)
+        if how == "pool":
+            driver._probe = _probed
+
+        async def attempt() -> None:
+            async with asyncio.timeout(0.2 if end == "deadline" else 5):
+                await driver.open()
+
+        return await _report_of(attempt)
+
+
+@dataclass(frozen=True)
+class ClosedBorrow:
+    seconds: float
+    error: BaseException | None
+    logins: int
+
+
+async def borrow_closed_during_a_call(kind: str) -> ClosedBorrow:
+    """``driver.close()`` while a borrow of MySQL or Oracle waits for the password of a new connection."""
+    from asyncopation.drivers.oracle import driver as oracle_driver
+    from tests.support.oracle_fakes import World
+
+    function = RecordingPassword("pw")
+    function.hang_from_call = (
+        1 if kind == "mysql" else 2
+    )  # the first connection of MySQL is left out
+    pool = {"min_size": 0, "max_size": 1, "timeout": 30}
+    world = World()
+    driver = _driver_of(kind, {"ASYNCOPATION": {"password": function, "pool": pool}})
+    driver._probe = _probed
+    async with silent_port() as port:
+        _point_to(driver, port)
+        with mock.patch.object(oracle_driver.oracledb, "connect_async", world.connect):
             await driver.open()
-        except Exception:
-            return ExceptionReporter(None, *sys.exc_info()).get_traceback_html()
-    raise AssertionError("the login must be refused")
+            opened = len(world.connections)
+            borrow = asyncio.create_task(driver.connection().__aenter__())
+            await function.hang_started.wait()
+            started = time.perf_counter()
+            await driver.close()
+            await asyncio.wait([borrow], timeout=5.0)
+            seconds = time.perf_counter() - started
+    return ClosedBorrow(seconds, borrow.exception(), len(world.connections) - opened)
+
+
+async def _probed(password: Any) -> Any:
+    """The first connection was fine: the next one is of the pool."""
+    from asyncopation.drivers.mysql.server_data import MySQLServerData
+
+    return MySQLServerData("8.4.0", "", "InnoDB", False, False, True)
+
+
+@contextlib.asynccontextmanager
+async def silent_port() -> AsyncGenerator[int]:
+    async def ignore(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.read()
+        writer.close()
+
+    server = await asyncio.start_server(ignore, "127.0.0.1", 0)
+    try:
+        yield server.sockets[0].getsockname()[1]
+    finally:
+        server.close()
+
+
+def _driver_of(kind: str, settings: Mapping[str, Any]) -> Any:
+    from asyncopation.drivers.mysql import MySQLDriver
+    from asyncopation.drivers.oracle import OracleDriver
+    from asyncopation.drivers.postgresql import PostgresDriver
+    from tests.support.drivers.drift import drift_settings
+    from tests.support.mysql_driver_drift import my_drift_settings
+    from tests.support.oracle_fakes import SETTINGS
+
+    if kind == "oracle":
+        return OracleDriver.from_settings("default", {**SETTINGS, **settings}, use_tz=True)
+    driver, base = (
+        (MySQLDriver, my_drift_settings(None))
+        if kind == "mysql"
+        else (PostgresDriver, drift_settings("db", None))
+    )
+    return driver.from_settings("default", {**base, **settings}, use_tz=True, time_zone="UTC")
+
+
+def _point_to(driver: Any, port: int) -> None:
+    address = {"host": "127.0.0.1", "port": port}
+    if "dsn" in driver._config.conn_kwargs:
+        address = {"dsn": f"127.0.0.1:{port}/service"}
+    driver._config.conn_kwargs.update(address)
+
+
+async def _access_denied() -> Any:
+    from asyncmy.errors import OperationalError
+
+    raise OperationalError(1045, "Access denied")
+
+
+class _LoginPool:
+    """A pool that logs in for every borrow."""
+
+    size = freesize = 0
+
+    def __init__(self, answer: Any) -> None:
+        self._answer = answer
+
+    async def acquire(self) -> Any:
+        return await _log_in(self._answer)
+
+
+async def report_of_a_refused_mysql_login(where: str) -> str:
+    """For the first connection, or for a borrow that opens one and is refused or waits until its timeout."""
+    from asyncopation.drivers.mysql import driver as driver_module
+    from tests.support.mysql_fakes import offline_my_driver, use_pool
+
+    driver = offline_my_driver(
+        None, ASYNCOPATION={"pool": {"min_size": 0, "max_size": 1, "timeout": 0.05}}
+    )
+    if where == "first-connection":
+
+        async def connect(**kwargs: Any) -> Any:
+            del kwargs
+            return await _log_in(_access_denied)
+
+        with mock.patch.object(driver_module.asyncmy, "connect", connect):
+            return await _report_of(driver.open)
+    use_pool(
+        driver,
+        _LoginPool(_access_denied if where == "borrow" else asyncio.Event().wait),
+        max_size=1,
+    )
+    return await _report_of(driver.connection().__aenter__)
 
 
 @contextlib.contextmanager
@@ -220,8 +410,59 @@ class CountingMapping(dict[str, str]):
 class PermissiveError(Exception):
     """An error with an answer for every attribute, as a proxy has."""
 
-    def __getattr__(self, name: str) -> str:
-        return f"<{name}>"
+    def __getattr__(self, name: str) -> bool:
+        return True
+
+
+class KeepsItsTraceback(Exception):
+    """An error that does not give up its traceback."""
+
+    def with_traceback(self, tb: Any) -> Any:
+        return self
+
+
+class SlowToNotice:
+    """A password function that has passed its deadline before the event loop can say so."""
+
+    async def __call__(self, alias: str) -> str:
+        end = time.perf_counter() + 0.02
+        while time.perf_counter() < end:  # as slow code of the function would
+            pass
+        await asyncio.sleep(0)
+        return "late-password"
+
+
+async def result_after_stop() -> BaseException | str:
+    """What a call gives whose function was woken up with a password right before ``stop()``."""
+    function = RecordingPassword("pw")
+    function.hang = True
+    password = PasswordFunction("default", function, timeout=30.0)
+    task = asyncio.create_task(outcome_of_a_call(password))
+    await function.started.wait()
+    function.release.set()
+    password.stop()
+    return await task
+
+
+@dataclass(eq=True)
+class UnhashableFactory:
+    """A log record factory that is no function and cannot be hashed."""
+
+    made: int = 0
+
+    def __call__(self, *args: Any, **kwargs: Any) -> logging.LogRecord:
+        self.made += 1
+        return logging.LogRecord(*args, **kwargs)
+
+
+class CountingUserDict(UserDict[str, str]):
+    """A mapping of the project's own that counts how often its keys are read."""
+
+    reads = 0
+
+    def keys(self) -> Any:
+        self.reads += 1
+        return super().keys()
 
 
 def observer_that_fails_beside(error: BaseException) -> None:

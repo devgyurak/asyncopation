@@ -427,7 +427,7 @@ under a statement of another task; only `rolled_back()` needs it:
   `OperationalError`, and is cleared by the next success, `close()`, and a failed or cancelled startup
   (which forgets before cleanup, closes despite cancellation, and captures the active call's timeout as the
   cause of a startup timeout before closing). Each opened pool has a `PasswordFunction` of its own; closing the pool stops it, which ends
-  the calls under way, so no worker outlives the pool. A cancellation or deadline that the function catches still counts. A MySQL/MariaDB pool is created empty and warmed up with the
+  the calls under way, so no worker of psycopg_pool logs in after it and the pool of asyncmy can close. A cancellation or deadline that the function catches still counts. A MySQL/MariaDB pool is created empty and warmed up with the
   pool handle in hand, so a failing or cancelled warm-up closes already-opened sessions, also when cancellation
   arrives during its shielded cleanup (waits up to 5 s, then cancels the drain and awaits its cancellation before closing what remains abruptly); a hanging later warm-up is
   `OperationalError` with the named cause. The function wins over `PASSWORD` and over a password in `OPTIONS`;

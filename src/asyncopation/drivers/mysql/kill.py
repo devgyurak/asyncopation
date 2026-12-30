@@ -214,10 +214,8 @@ class Killer:
         return None
 
     async def _connect(self) -> Session:
-        kwargs = {**self._config.conn_kwargs, "init_command": None}
-        if self._password is not None:
-            kwargs["password_creator"] = self._password
-        raw = await asyncmy.connect(**kwargs)
+        creator = {} if self._password is None else {"password_creator": self._password}
+        raw = await asyncmy.connect(**{**self._config.conn_kwargs, "init_command": None, **creator})
         try:
             own = await _read_session(raw, self._session_sql)
         except BaseException:

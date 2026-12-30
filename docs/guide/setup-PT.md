@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=3762fcc1b3fb -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=208b1368183b -->
 # Instalação e configuração
 
 ## Instalação
@@ -177,7 +177,7 @@ um erro da biblioteca do banco de dados não é traduzido e não é uma conexão
 que a função lança enquanto a tarefa em si não foi cancelada é lançado como um `OperationalError` com o
 `CancelledError` como causa (na inicialização ou no empréstimo de um pool do PostgreSQL, como causa do `PoolTimeout`),
 então não cancela o chamador. No sentido inverso, uma função que captura um cancelamento e devolve uma senha não o
-desfaz: a chamada expirou, ou o chamador dela está cancelado, do mesmo jeito. Fechar um pool do PostgreSQL cancela as
+desfaz: a chamada expirou, ou o chamador dela está cancelado, do mesmo jeito. Fechar um pool cancela as
 chamadas em andamento. O erro guardado
 para o PostgreSQL é limpo no próximo sucesso e em `close()`.
 

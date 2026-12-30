@@ -59,13 +59,8 @@ def _exceptions(record: logging.LogRecord) -> Iterator[BaseException]:
         seen.add(id(value))
         if _is_a(value, BaseException):
             yield value
-        elif _is_a(value, Mapping):
-            with contextlib.suppress(Exception):
-                pending.extend(value.keys())
-                pending.extend(value.values())
-        elif _is_a(value, containers[1:]):
-            with contextlib.suppress(Exception):
-                pending.extend(value)
+        elif _is_a(value, containers):
+            pending.extend(passwords.contents(value))
 
 
 def _add_text(messages: list[str], text: str) -> None:
@@ -317,16 +312,26 @@ def _safe_arg(
     return value
 
 
+def _no_record() -> logging.LogRecord | None:
+    return None
+
+
+_last: Callable[[], logging.LogRecord | None] = _no_record  # the last record that was searched
+
+
 class PasswordErrorLogFilter(logging.Filter):
     """Replace a password-function exception in a log record by its safe summary."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        if not passwords.any_failure():
-            return True
+        global _last
+        if not passwords.any_failure() or _last() is record:
+            return True  # nothing to find, or the record factory's wrapper has seen it just now
         try:
             return self._filter(record)
         except Exception:
             return True
+        finally:
+            _last = weakref.ref(record)
 
     @staticmethod
     def _fail_closed(record: logging.LogRecord, lowered: list[tuple[BaseException, str]]) -> None:
@@ -392,9 +397,13 @@ _FILTER = PasswordErrorLogFilter()
 _LOGGERS = ("django.request", "django.security", "django.dispatch", "django.tasks", "asyncopation")
 _PREFIXES = tuple(f"{name}." for name in _LOGGERS)
 
-# Every wrapper of ours that is still referred to. A library that replaces the factory for a while
-# puts back the one it found, which may not be our last.
-_wrappers: weakref.WeakSet[Callable[..., logging.LogRecord]] = weakref.WeakSet()
+# Every wrapper of ours that is still referred to, by its `id()`: another factory may not be hashable.
+# A library that replaces the factory for a while puts back the one it found, which may not be our last.
+_wrappers: weakref.WeakValueDictionary[int, Any] = weakref.WeakValueDictionary()
+
+
+def _is_ours(make: object) -> bool:
+    return _wrappers.get(id(make)) is make
 
 
 def _add_filter(logger: logging.Logger) -> None:
@@ -417,7 +426,7 @@ def _wrap_factory(make: Callable[..., logging.LogRecord]) -> None:
     def factory(*args: Any, **kwargs: Any) -> logging.LogRecord:
         return _filtered(make(*args, **kwargs))
 
-    _wrappers.add(factory)
+    _wrappers[id(factory)] = factory
     logging.setLogRecordFactory(factory)
 
 
@@ -426,7 +435,7 @@ def _wrap_make_log_record(make: Callable[..., logging.LogRecord]) -> None:
     def make_log_record(dict: Mapping[str, object]) -> logging.LogRecord:
         return _filtered(make(dict))
 
-    _wrappers.add(make_log_record)
+    _wrappers[id(make_log_record)] = make_log_record
     logging.makeLogRecord = cast(Any, make_log_record)
 
 
@@ -441,9 +450,9 @@ def install_password_log_filter() -> None:
         _add_filter(logging.getLogger(f"django.security.{class_.__name__}"))
         pending.extend(class_.__subclasses__())
     factory: Any = logging.getLogRecordFactory()
-    if factory not in _wrappers:
+    if not _is_ours(factory):
         _wrap_factory(factory)
-    if logging.makeLogRecord not in _wrappers:
+    if not _is_ours(logging.makeLogRecord):
         _wrap_make_log_record(logging.makeLogRecord)
 
 

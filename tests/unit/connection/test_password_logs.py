@@ -2,6 +2,7 @@
 
 import logging
 
+import pytest
 from django.db import OperationalError
 from django.dispatch import Signal
 from django.http import HttpResponse
@@ -13,6 +14,8 @@ from asyncopation.connection.password_logs import (
 )
 from tests.support.password_calls import (
     CountingMapping,
+    CountingUserDict,
+    UnhashableFactory,
     depth_after_borrowed_factories,
     observer_that_fails_beside,
     plain_logging,
@@ -791,3 +794,30 @@ async def test_the_alias_in_an_error_does_not_garble_the_path_of_a_request(caplo
     # then
     assert "Internal Server Error: /shops/default/orders/" in caplog.text
     assert "the password function failed with KeyError" in caplog.text
+
+
+@pytest.mark.parametrize(("mapping", "reads"), [(CountingMapping, 0), (CountingUserDict, 1)])
+async def test_after_a_failure_an_ordinary_record_is_searched_once(mapping, reads, caplog):
+    # given: a subclass of a builtin type is read without its own methods
+    install_password_log_filter()
+    await marked_password_error("token")
+    details = mapping(path="/x")
+    # when
+    logging.getLogger("django.request").error("failed: %(path)s", details)
+    # then
+    assert caplog.messages == ["failed: /x"]
+    assert details.reads == reads
+
+
+def test_a_record_factory_that_cannot_be_hashed_is_wrapped():
+    # given
+    factory = UnhashableFactory()
+    # when
+    with plain_logging():
+        logging.setLogRecordFactory(factory)
+        install_password_log_filter()
+        logging.getLogger("project").error("hello")
+        installed = logging.getLogRecordFactory()
+    # then
+    assert installed is not factory
+    assert factory.made == 1

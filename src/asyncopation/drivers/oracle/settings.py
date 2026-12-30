@@ -132,8 +132,9 @@ def _credentials_error(alias: str) -> ImproperlyConfigured:
 
 
 def _check_connect_string(alias: str, value: str) -> None:
-    """Refuse credentials in an address. python-oracledb parses only what cannot make it call a
-    protocol hook, which may read a file or ask a server (``config-file://``, ``ldap://``)."""
+    """Refuse credentials in an address, and a URL that python-oracledb would give to a protocol hook:
+    one may read a file or ask a server in the event loop, and find credentials there
+    (``config-file://``, ``ldap://``). No URL is parsed here, because that calls the hooks."""
     text = value.strip()
     if not text:
         return
@@ -146,13 +147,15 @@ def _check_connect_string(alias: str, value: str) -> None:
                 f"DATABASES[{alias!r}]['NAME'] is not a valid Oracle connect descriptor."
             ) from None
         return
-    if "@" in text:
-        if re.match(r"(tcps?:)?//", text, re.IGNORECASE) is None:
-            raise _credentials_error(alias)
-        try:
-            oracledb.ConnectParams().parse_connect_string(text)
-        except oracledb.Error:
-            raise _credentials_error(alias) from None
+    url = re.match(r"([a-z][a-z0-9+.-]*:)?//", text, re.IGNORECASE)
+    address = text if url is None else text.partition("?")[0]  # only a URL has a query
+    if "@" in address:
+        raise _credentials_error(alias)
+    if url is not None and (url[1] or "tcp:").lower() not in ("tcp:", "tcps:"):
+        raise ImproperlyConfigured(
+            f"DATABASES[{alias!r}]['NAME'] must be an address when ASYNCOPATION['password'] is set: "
+            "a URL with tcp://, tcps:// or a leading //, host:1521/service or a connect descriptor."
+        )
 
 
 def _check_connection_strings(alias: str, user: Any, name: Any, dsn_value: Any) -> None:

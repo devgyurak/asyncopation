@@ -15,7 +15,7 @@
 
 - Amended: 2026-12-27 (#157, PR #167) - Decisions 1 (the nightly run on 21 exists) and 10 (a JSON object of the server on 21), Consequences (the throughput against Django's async ORM and WSGI, and connections without a pool) and Validation; approved by: maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #167); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
 - Amended: 2026-12-29 (#160, PR #174) - Decision 6 (`ASYNCOPATION["password"]` calls the async password function for every new connection; `OPTIONS["access_token"]` is refused beside it, and OAuth or OCI tokens are not supported; `ASYNCOPATION["engine"]` names the canonical engine beside a project backend); approved by: maintainer (@devgyurak), 2026-12-29 in the PR #174 review, with [ADR-0027](0027-changing-database-passwords.md); architect verdict: APPROVE (architect review 2026-12-30, no change)
-- Amended: 2026-12-31 (#160, PR #174) - Decision 6 (beside the password function `@` in a URL is accepted for `tcp://`, `tcps://` and a leading `//` only, because other schemes call a protocol hook; a refused login gives up the local variables of python-oracledb's frames, which hold the password); approved by: maintainer (@devgyurak), 2026-12-31, with [ADR-0027](0027-changing-database-passwords.md)
+- Amended: 2026-12-31 (#160, PR #174) - Decision 6 (beside the password function a URL in `NAME` is `tcp://`, `tcps://` or `//` only, with `@` in its query only, because other schemes call a protocol hook; a refused login gives up the local variables of python-oracledb's frames, which hold the password); approved by: maintainer (@devgyurak), 2026-12-31, with [ADR-0027](0027-changing-database-passwords.md)
 - Amended: 2026-12-30 (#160, PR #174) - Decision 6 (`USER` is required; a credential-bearing `NAME` connect string is refused without echo; with `USER` set a URL with a scheme or leading `//` whose query value contains `@` or a valid descriptor is accepted, and an invalid descriptor or ambiguous slash address with `@` is refused without echo; a provider `CancelledError` becomes an `OperationalError` with it as cause; `OPTIONS["password"]` is ignored beside the function); approved by: maintainer (@devgyurak), 2026-12-30 in the PR #174 review, with [ADR-0027](0027-changing-database-passwords.md); architect verdict: APPROVE (architect review 2026-12-30, changes verified)
 
 ## Context
@@ -114,8 +114,8 @@ Not looked into further: values and errors would have to be matched with those o
    place. `ASYNCOPATION["engine"]` names the canonical engine beside a project backend in `ENGINE`.
    Approved by the maintainer with ADR-0027.*
    *Amended 2026-12-30 (#160, PR #174): `USER` is required; a credential-bearing `NAME` connect
-   string is refused without echo; with `USER` set a simple address, a URL with a scheme or leading
-   `//` whose query value contains `@`, or a valid descriptor is accepted, and an invalid descriptor
+   string is refused without echo; with `USER` set a simple address, a `tcp://`, `tcps://` or `//`
+   URL, whose query may contain `@`, or a valid descriptor is accepted, a URL of another scheme is refused (since 2026-12-31), and an invalid descriptor
    or ambiguous slash address with `@` is refused without echo; the function also wins over
    `OPTIONS["password"]`; a provider `CancelledError` while our task is not cancelled becomes an
    `OperationalError` with it as cause.*

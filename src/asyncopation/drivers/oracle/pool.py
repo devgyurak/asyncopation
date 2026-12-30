@@ -58,8 +58,6 @@ class Pool:
             )
         self._waiting += 1
         deadline = asyncio.timeout(config.acquire_timeout)
-        original: BaseException | None = None
-        session: Session | None = None
         try:
             async with deadline:
                 await (
@@ -92,17 +90,10 @@ class Pool:
                     del cause, exc
             raise
         except Exception as exc:
-            original = passwords.password_error(exc)
-            if original is None:
-                raise_translated(exc)
+            passwords.raise_carried(exc)
+            raise_translated(exc)
         finally:
             self._waiting -= 1
-        if original is not None:
-            try:
-                passwords.raise_password_error(original)
-            finally:
-                del original
-        assert session is not None
         return session
 
     async def _take(self) -> Session:

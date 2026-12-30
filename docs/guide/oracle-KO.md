@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/oracle.md source-sha256=f4d5a429616d -->
+<!-- i18n: source=docs/guide/oracle.md source-sha256=f3e3a28ce60b -->
 # Oracle
 
 > **드라이버는 하나, 연결은 두 종류다.** Django와 Asyncopation은 같은 `DATABASES` 항목으로 python-oracledb를 함께 쓴다. Asyncopation은
@@ -54,7 +54,7 @@ DATABASES = {
 ping을 보낸다.
 
 `ASYNCOPATION["password"]`는 드라이버가 여는 모든 연결, `open()`의 첫 연결까지 부를 [async 비밀번호 함수](setup-KO.md#함수에서-비밀번호를-받기)를 받는다.
-`PASSWORD`와 `OPTIONS["password"]`보다 우선한다. 옆에 `OPTIONS["access_token"]`을 두면 거부하며, `user/password@host:1521/service`처럼 자격 증명을 담은 `NAME` 연결 문자열도 거부한다. `USER`가 비어 있으면 python-oracledb는 슬래시가 있는 이름(`user/password`, `host:1521/service`)도 자격 증명으로 읽으므로, `USER`를 설정하고 주소는 `NAME`에 둔다(`USER`가 설정돼 있으면 `host/service`, `host:1521/service`, `//host/service`가 되며, `tcp://`, `tcps://` 또는 `//`로 시작하고 쿼리 값에 `@`가 있는 URL, 예를 들어 `tcps://h/s?ssl_server_cert_dn="CN=a@b"`, 그리고 올바른 연결 설명자를 받는다). OAuth나 OCI 액세스 토큰은 그 자리에 쓸 수 없다.
+`PASSWORD`와 `OPTIONS["password"]`보다 우선한다. 옆에 `OPTIONS["access_token"]`을 두면 거부하며, `user/password@host:1521/service`처럼 자격 증명을 담은 `NAME` 연결 문자열도 거부한다. `USER`가 비어 있으면 python-oracledb는 슬래시가 있는 이름(`user/password`, `host:1521/service`)도 자격 증명으로 읽으므로, `USER`를 설정하고 주소는 `NAME`에 둔다(`USER`가 설정돼 있으면 `host/service`, `host:1521/service`, `//host/service`가 되며, `tcp://`, `tcps://` 또는 `//`로 시작하고 쿼리 값에 `@`가 있는 URL, 예를 들어 `tcps://h/s?ssl_server_cert_dn="CN=a@b"`, 그리고 올바른 연결 설명자를 받는다. `config-file://`나 `ldap://` 같은 다른 스킴의 URL은 함수와 함께 쓰면 거부한다). OAuth나 OCI 액세스 토큰은 그 자리에 쓸 수 없다.
 
 **호스트 이름:** python-oracledb는 연결을 열 때마다 호스트 이름을 블로킹 호출로 찾고, 그동안 이벤트 루프가 멈춘다. IP 주소를 쓰거나 같은
 머신에 resolver를 두면 피할 수 있다. TLS를 쓰면 인증서가 적은 이름이나 주소와 맞아야 한다. `NAME`이

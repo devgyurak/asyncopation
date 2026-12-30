@@ -13,7 +13,7 @@ from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from asyncopation.drivers import passwords
 from asyncopation.drivers.base import Capabilities, PoolStats
-from asyncopation.drivers.errors import raise_mapped
+from asyncopation.drivers.errors import clear_library_frames, raise_mapped
 from asyncopation.drivers.postgresql import contrib_types
 from asyncopation.drivers.postgresql.connection import PostgresConnection
 from asyncopation.drivers.postgresql.contrib_types import ContribTypes
@@ -243,6 +243,9 @@ class PostgresDriver:
             original = passwords.password_error(exc)
             if original is None:
                 _raise_connect_error(exc)
+        except BaseException as exc:
+            clear_library_frames(exc, "psycopg")
+            raise
         if original is not None:
             try:
                 passwords.raise_password_error(original)
@@ -310,7 +313,7 @@ def _raise_connect_error(exc: BaseException) -> NoReturn:
     the caller's frames (see ``raise_as``), in two places:
 
     - locals of its own frames (``connect()``: the error of every attempt). They are finished and
-      are cleared here, with the session setup's frames (Python 3.12 also closes a generator
+      are cleared here, also because they hold the password, with the session setup's frames (Python 3.12 also closes a generator
       suspended in one of them; psycopg's connect path has none);
     - the pool's queue: a waiter that timed out stays there, with the timeout that ``getconn()``
       replaced (``from None``), until a connection returned or added to the pool reaches it, or the
@@ -320,6 +323,7 @@ def _raise_connect_error(exc: BaseException) -> NoReturn:
     try:
         if exc.__traceback__ is not None:
             traceback.clear_frames(exc.__traceback__.tb_next)  # below the caller's
+        clear_library_frames(exc, "psycopg")  # and of the errors behind it
         if exc.__suppress_context__ and isinstance(exc.__context__, PoolTimeout):
             exc.__context__.__traceback__ = exc.__context__.__context__ = None
         raise_mapped(exc, psycopg)

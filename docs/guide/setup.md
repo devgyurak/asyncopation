@@ -179,7 +179,7 @@ connection. A `CancelledError` the function raises while the task itself was not
 as an `OperationalError` with the `CancelledError` as its cause (on a PostgreSQL pool startup or
 borrow, as the cause of the `PoolTimeout`), so it does not cancel the caller. The other way round, a
 function that catches a cancellation and returns a password does not undo it: the call has timed out,
-or its caller is cancelled, all the same. Closing a PostgreSQL pool cancels the calls under way.
+or its caller is cancelled, all the same. Closing a pool cancels the calls under way.
 The error stored for PostgreSQL is cleared by the next success and by `close()`.
 
 On MySQL and MariaDB the returned password must fit in `latin1`: any other text raises a `ValueError`

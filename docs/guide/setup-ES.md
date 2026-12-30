@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=3762fcc1b3fb -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=208b1368183b -->
 # Puesta en marcha
 
 ## Instalación
@@ -177,7 +177,7 @@ un error de la biblioteca de la base de datos no se traduce y no es una conexió
 que la función lanza mientras la tarea en sí no está cancelada se lanza como un `OperationalError` con el
 `CancelledError` como causa (en el arranque o el préstamo de un pool de PostgreSQL, como causa del `PoolTimeout`),
 así que no cancela al llamador. Al revés, una función que captura una cancelación y devuelve una contraseña no la
-anula: la llamada ha vencido, o su llamador está cancelado, de todos modos. Cerrar un pool de PostgreSQL cancela las
+anula: la llamada ha vencido, o su llamador está cancelado, de todos modos. Cerrar un pool cancela las
 llamadas en curso. El error guardado
 para PostgreSQL se borra con el siguiente éxito y con `close()`.
 

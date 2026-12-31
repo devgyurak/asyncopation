@@ -86,14 +86,14 @@ def _kind(statement: str) -> Kind:
     return "read" if word in _READS and _WRITES_OR_LOCKS.search(statement) is None else "write"
 
 
-def table_read(sql: Any, vendor: str = "") -> str:
+def table_read(sql: Any, *, knows_dual: bool = True) -> str:
     """The first table a read names, as it is written there; ``""`` without one (`SELECT VERSION()`) and for a
-    catalog of the server. ``vendor`` is the one of Django's connection: PostgreSQL knows no DUAL, so a table of that
-    name is one of the project."""
+    catalog of the server. PostgreSQL does not know DUAL (``knows_dual``), so a table of that name is one of the
+    project there."""
     text = _text(sql) or ""
-    if vendor == "postgresql":
-        first = next((found[1] for found in _TABLE_WITH_DUAL.finditer(text)), "")
-    else:
+    if knows_dual:
         names = (found[1] for found in _TABLE.finditer(text))
         first = next((name for name in names if name.upper() != "DUAL"), "")
+    else:
+        first = next((found[1] for found in _TABLE_WITH_DUAL.finditer(text)), "")
     return "" if _CATALOG.match(first) else first

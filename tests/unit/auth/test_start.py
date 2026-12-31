@@ -6,6 +6,7 @@ from django.core.checks import ERROR, WARNING
 from tests.support.auth.processes import (
     AUTH,
     DJANGO_S,
+    NEEDS_SETTINGS,
     OURS,
     SUBCLASS,
     TYPES,
@@ -66,6 +67,12 @@ def test_a_user_model_without_last_login_gets_no_receiver():
         ("SavesInSync", [SUBCLASS], [("asyncopation.W003", "SavesInSync", WARNING)]),
         ("SavesInSync", ["my.Backend", OURS], [("asyncopation.W003", "SavesInSync", WARNING)]),
         ("SavesInSync", [DJANGO_S], []),
+        ("SavesInSync", [NEEDS_SETTINGS], []),
+        (
+            "SavesInSync",
+            [NEEDS_SETTINGS, SUBCLASS],
+            [("asyncopation.W003", "SavesInSync", WARNING)],
+        ),
         ("UniqueByConstraint", [OURS], []),
         (
             "NotUnique",

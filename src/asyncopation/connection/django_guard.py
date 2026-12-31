@@ -63,6 +63,7 @@ _permits: contextvars.ContextVar[frozenset[_Permit]] = contextvars.ContextVar(
 """Each use adds and removes only its own entry of the value it finds: the async receivers of one signal share a
 Context, and Django writes copies of it back. An entry that such a write-back brings back is no longer valid."""
 
+_POSTGRESQL = "django.db.backends.postgresql"
 _OUR_FILES = os.path.join(os.path.dirname(os.path.dirname(__file__)), "")
 _WHERE = (
     "inside an open transaction of asyncopation (an async_atomic block, a method that opens one:"
@@ -139,21 +140,26 @@ def refuse_session_use(manager: Any, what: str) -> None:
 def _checked(
     execute: Callable[..., Any], sql: Any, params: Any, many: bool, context: dict[str, Any]
 ) -> Any:
-    connection = context["connection"]
-    alias = connection.alias
+    alias = context["connection"].alias
     if _in_a_transaction(alias) and not _is_permitted():
-        _check(sql, alias, connection.vendor)
+        _check(sql, alias)
     return execute(sql, params, many, context)
 
 
-def _check(sql: Any, alias: str, vendor: str) -> None:
+def _knows_dual(alias: str) -> bool:
+    """From our own configuration: of Django's connection we read the alias only (ADR-0016 Decision 1)."""
+    config = registry.configs().get(alias)
+    return config is None or config.engine_name != _POSTGRESQL
+
+
+def _check(sql: Any, alias: str) -> None:
     kind = statement_kind(sql)
     if kind == "write":
         raise TransactionEscapeError(
             f"Django's own connection to {alias!r} was about to write or lock rows {_WHERE}. That would not"
             f" be part of the transaction and would stay when it rolls back. {_ADVICE}"
         )
-    if kind == "read" and (table := table_read(sql, vendor)):
+    if kind == "read" and (table := table_read(sql, knows_dual=_knows_dual(alias))):
         warnings.warn(
             f"Django's own connection to {alias!r} read {table} {_WHERE}. It does not see what the"
             f" transaction wrote. {_ADVICE}",

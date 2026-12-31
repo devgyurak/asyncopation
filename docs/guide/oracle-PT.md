@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/oracle.md source-sha256=d5dbf4c8976b -->
+<!-- i18n: source=docs/guide/oracle.md source-sha256=34b5b0a8ad24 -->
 # Oracle
 
 > **Um driver, dois conjuntos de conexões.** O Django e o Asyncopation usam o python-oracledb, a partir da mesma entrada em `DATABASES`. O Asyncopation
@@ -83,7 +83,7 @@ pare a instrução e espera no máximo 0.5 s pela resposta.
 Os resultados são os do Django, com as regras do próprio Oracle. A maior parte desta lista também vale para o Django; a última parte, não.
 
 **Uma string vazia é NULL.** Quando o Oracle é o banco de dados `default`, `filter(name="")` encontra as linhas em que `name` é NULL, e uma
-[consulta declarada](reading-PT.md#consultas-executadas-com-frequência-declare) comparada com `""` faz o mesmo. Onde não é possível garantir as linhas certas, a consulta declarada lança `ValueError` em vez disso, por exemplo com:
+[consulta declarada](reading-PT.md#consultas-executadas-com-frequência-declare) com o filtro `name=""` faz o mesmo. Onde não é possível garantir as linhas certas, a consulta declarada lança `ValueError` em vez disso, por exemplo com:
 
 - um filtro negado em uma consulta com anotações;
 - um filtro sobre uma relação que pode não existir, em uma consulta com anotações, expressões, um XOR, `select_for_update()` e similares.

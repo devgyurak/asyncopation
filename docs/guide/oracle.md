@@ -82,7 +82,7 @@ stop the statement and waits at most 0.5 s for the answer.
 Results are Django's, with Oracle's own rules. Most of this list is true for Django too; the last part is not.
 
 **An empty string is NULL.** When Oracle is the `default` database, `filter(name="")` finds the rows where `name` is NULL, and a
-[declared query](reading.md#queries-that-run-often-declare) compared with `""` does the same. Where the right rows cannot be guaranteed, the declared query raises `ValueError` instead, for example for:
+[declared query](reading.md#queries-that-run-often-declare) with the filter `name=""` does the same. Where the right rows cannot be guaranteed, the declared query raises `ValueError` instead, for example for:
 
 - a negated filter in a query with annotations;
 - a filter on a relation that may be missing, in a query with annotations, expressions, an XOR, `select_for_update()` and the like.

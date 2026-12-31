@@ -53,7 +53,8 @@ authentication and message middlewares on the event loop. `MIDDLEWARE` stays as 
 With an `asgiref` other than 3.13 and 3.14 every request gets its thread, as under Django, until a release of Asyncopation supports it.
 
 A package that hooks the loading of middlewares, such as a tracing one, sees `asyncopation._django.middleware.…` instead of
-Django's paths. Whoever reads `settings.MIDDLEWARE` gets what you wrote there.
+Django's paths. Whoever reads `settings.MIDDLEWARE` gets what you wrote there. When other handlers load in the same moment, ten times in a row, Django's middlewares run in a thread, and a
+`RuntimeWarning` says so.
 
 Scripts and tests call `await asyncopation.setup()` and `await asyncopation.close(timeout=10)`
 themselves. Using a database before `setup()` (the query path, e.g. `alist()`) opens its pool once, lazily, with a logged
@@ -180,7 +181,7 @@ as an `OperationalError` with the `CancelledError` as its cause (on a PostgreSQL
 borrow, as the cause of the `PoolTimeout`), so it does not cancel the caller. The other way round, a
 function that catches a cancellation and returns a password does not undo it: the call has timed out,
 or its caller is cancelled, all the same. Closing a pool cancels the calls under way.
-The connection of `kill_on_cancel` has 5 seconds in all, the call included; when it fails, that is only logged.
+For `kill_on_cancel` an attempt has 5 seconds, the call included; when it fails, that is only logged.
 The error stored for PostgreSQL is cleared by the next success and by `close()`.
 
 On MySQL and MariaDB the returned password must fit in `latin1`: any other text raises a `ValueError`

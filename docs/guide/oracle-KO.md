@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/oracle.md source-sha256=d5dbf4c8976b -->
+<!-- i18n: source=docs/guide/oracle.md source-sha256=34b5b0a8ad24 -->
 # Oracle
 
 > **드라이버는 하나, 연결은 두 종류다.** Django와 Asyncopation은 같은 `DATABASES` 항목으로 python-oracledb를 함께 쓴다. Asyncopation은
@@ -80,7 +80,7 @@ ping을 보낸다.
 
 결과는 Django와 같고, Oracle의 규칙을 따른다. 아래 목록의 대부분은 Django에서도 마찬가지이며, 마지막 부분만 Django와 다르다.
 
-**빈 문자열은 NULL이다.** Oracle이 `default` 데이터베이스이면 `filter(name="")`는 `name`이 NULL인 행을 찾고, `""`와 비교하는
+**빈 문자열은 NULL이다.** Oracle이 `default` 데이터베이스이면 `filter(name="")`는 `name`이 NULL인 행을 찾고, `name=""` 필터가 있는
 [선언된 쿼리](reading-KO.md#자주-실행하는-쿼리-declare)도 똑같이 한다. 올바른 행을 보장할 수 없는 곳에서는 선언된 쿼리가 대신 `ValueError`를 낸다. 예를 들면 다음과 같다.
 
 - annotation이 있는 쿼리의 부정 필터

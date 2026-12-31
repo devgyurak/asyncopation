@@ -1,5 +1,8 @@
 """Django's own connection inside an open block: writes raise, reads warn (ADR-0016)."""
 
+from types import SimpleNamespace
+from unittest import mock
+
 import pytest
 from psycopg import sql
 
@@ -132,6 +135,19 @@ def test_the_table_of_a_read_is_its_first_one(statement, table):
     named = table_read(statement)
     # then
     assert named == table
+
+
+@pytest.mark.parametrize(("vendor", "count"), [("postgresql", 1), ("mysql", 0), ("oracle", 0)])
+def test_a_table_named_dual_is_one_of_the_project_on_postgresql_only(vendor, count, recwarn):
+    # given
+    connection = SimpleNamespace(alias="default", vendor=vendor)
+    # when
+    with django_guard.as_if_in_a_block(["default"]):
+        django_guard._checked(
+            mock.Mock(), "SELECT x FROM dual", None, False, {"connection": connection}
+        )
+    # then
+    assert len(recwarn) == count
 
 
 @pytest.mark.parametrize(

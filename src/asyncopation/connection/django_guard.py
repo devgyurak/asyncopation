@@ -139,20 +139,21 @@ def refuse_session_use(manager: Any, what: str) -> None:
 def _checked(
     execute: Callable[..., Any], sql: Any, params: Any, many: bool, context: dict[str, Any]
 ) -> Any:
-    alias = context["connection"].alias
+    connection = context["connection"]
+    alias = connection.alias
     if _in_a_transaction(alias) and not _is_permitted():
-        _check(sql, alias)
+        _check(sql, alias, connection.vendor)
     return execute(sql, params, many, context)
 
 
-def _check(sql: Any, alias: str) -> None:
+def _check(sql: Any, alias: str, vendor: str) -> None:
     kind = statement_kind(sql)
     if kind == "write":
         raise TransactionEscapeError(
             f"Django's own connection to {alias!r} was about to write or lock rows {_WHERE}. That would not"
             f" be part of the transaction and would stay when it rolls back. {_ADVICE}"
         )
-    if kind == "read" and (table := table_read(sql)):
+    if kind == "read" and (table := table_read(sql, vendor)):
         warnings.warn(
             f"Django's own connection to {alias!r} read {table} {_WHERE}. It does not see what the"
             f" transaction wrote. {_ADVICE}",

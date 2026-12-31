@@ -45,6 +45,9 @@ _TABLE = re.compile(
     r"""("[^"]+"|`[^`]+`|[\w.]++(?!\s*\())""",
     re.IGNORECASE,
 )
+_TABLE_WITH_DUAL = re.compile(
+    r"""(?:\bFROM\s+|\A\s*TABLE\s+)("[^"]+"|`[^`]+`|[\w.]++(?!\s*\())""", re.IGNORECASE
+)
 # What Django reads about the server when it connects (`contrib.postgres`: the OIDs of hstore and citext).
 _CATALOG = re.compile(r"pg_|information_schema\b|performance_schema\b", re.IGNORECASE)
 
@@ -83,9 +86,14 @@ def _kind(statement: str) -> Kind:
     return "read" if word in _READS and _WRITES_OR_LOCKS.search(statement) is None else "write"
 
 
-def table_read(sql: Any) -> str:
+def table_read(sql: Any, vendor: str = "") -> str:
     """The first table a read names, as it is written there; ``""`` without one (`SELECT VERSION()`) and for a
-    catalog of the server."""
-    names = (found[1] for found in _TABLE.finditer(_text(sql) or ""))
-    first = next((name for name in names if name.upper() != "DUAL"), "")
+    catalog of the server. ``vendor`` is the one of Django's connection: PostgreSQL knows no DUAL, so a table of that
+    name is one of the project."""
+    text = _text(sql) or ""
+    if vendor == "postgresql":
+        first = next((found[1] for found in _TABLE_WITH_DUAL.finditer(text)), "")
+    else:
+        names = (found[1] for found in _TABLE.finditer(text))
+        first = next((name for name in names if name.upper() != "DUAL"), "")
     return "" if _CATALOG.match(first) else first

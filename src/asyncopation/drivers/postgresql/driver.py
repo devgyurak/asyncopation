@@ -89,18 +89,22 @@ class PostgresDriver:
         # step only, so an overlapping close()/open() never shares or clears it.
         contrib: list[ContribTypes] = []
         password = self._password_function()
-        pool = AsyncConnectionPool(
-            "",
-            kwargs=(
-                config.conn_kwargs
-                if password is None
-                else functools.partial(self._connection_kwargs, password)
-            ),
-            configure=lambda raw: self._configure_pooled(raw, contrib),
-            name=config.alias,
-            open=False,
-            **config.pool_kwargs,
-        )
+        try:
+            pool = AsyncConnectionPool(
+                "",
+                kwargs=(
+                    config.conn_kwargs
+                    if password is None
+                    else functools.partial(self._connection_kwargs, password)
+                ),
+                configure=lambda raw: self._configure_pooled(raw, contrib),
+                name=config.alias,
+                open=False,
+                **config.pool_kwargs,
+            )
+        except Exception as exc:
+            clear_library_frames(exc, "psycopg_pool")  # they have the arguments with the password
+            raise
         server_version = await self._probe(contrib)
         original: BaseException | None = None
         try:

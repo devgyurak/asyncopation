@@ -25,6 +25,7 @@ from tests.support.password_calls import (
     report_of_a_failed_login,
     report_of_a_refused_mysql_login,
     report_of_a_refused_oracle_login,
+    report_of_refused_pool_sizes,
     result_after_stop,
     stopped_call,
     traced,
@@ -207,6 +208,14 @@ async def test_the_report_of_a_failed_login_does_not_show_the_password(kind, how
     report = await report_of_a_failed_login(kind, how, settings, end)
     # then
     assert "driver.py" in report
+    assert "se-cret" not in report
+
+
+async def test_the_report_of_refused_pool_sizes_does_not_show_the_password():
+    # when
+    report = await report_of_refused_pool_sizes({"PASSWORD": "se-cret"})
+    # then
+    assert "max_size must be greater or equal than min_size" in report
     assert "se-cret" not in report
 
 

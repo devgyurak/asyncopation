@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/authentication.md source-sha256=1e15abb7da6c -->
+<!-- i18n: source=docs/guide/authentication.md source-sha256=9a125bc5420b -->
 # Autenticación
 
 Django lee el usuario de una solicitud, y los permisos de un usuario, con su propio ORM. Una vista asíncrona que los pide necesita un hilo y una segunda conexión a la base de
@@ -86,7 +86,7 @@ Hasta entonces, una sesión conserva el backend con el que se inició: `await re
   [`AsyncModel`](writing-ES.md#asyncmodel-los-nombres-de-django) o tenga un `asave()` propio. Pon ese código [en el backend](#código-alrededor-de-la-comprobación-de-una-contraseña).
 - `aauthenticate()` y `alogin()` rechazan un modelo de usuario que sobrescribe `save()` sin un [`asave()`](writing-ES.md#modelos-que-sobrescriben-save), porque un inicio de sesión guarda el usuario. `manage.py check` lo indica
   (`asyncopation.W003`).
-- Django informa de un `USERNAME_FIELD` que no es único como error solo con su propio backend. Con el nuestro es el mismo error (`auth.E003`), junto a la advertencia de Django (`auth.W004`).
+- Django informa de un `USERNAME_FIELD` que no es único como error solo con su propio backend. Con el nuestro, solo o con el de Django, es el mismo error (`auth.E003`), junto a la advertencia de Django (`auth.W004`). Con una subclase u otro backend en la lista solo aparece la advertencia.
 - Crea una subclase del backend para cambiar `user_can_authenticate()`, `_get_user_permissions()` o `_get_group_permissions()`; los dos últimos devuelven un QuerySet.
 - **Un backend que rechaza usuarios va solo en la lista.** Django pregunta al siguiente backend cuando uno dice que no, así que un `ModelBackend` detrás de `MembersOnly` deja entrar a quien `MembersOnly` rechaza. Una subclase tiene su propia
   ruta, así que las sesiones de la clase a la que reemplaza terminan.

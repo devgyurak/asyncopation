@@ -234,6 +234,14 @@ async def report_of_a_wrong_setting(environment: Any) -> str:
     return await _report_of(attempt)
 
 
+async def report_of_refused_pool_sizes(settings: Mapping[str, Any]) -> str:
+    """psycopg_pool refuses them itself, when it has the arguments of the connections already."""
+    sizes = {"OPTIONS": {"pool": {"min_size": 2, "max_size": 1}}}
+    driver = _driver_of("postgresql", {**settings, **sizes})
+    del settings
+    return await _report_of(driver.open)
+
+
 async def report_of_a_failed_login(
     kind: str, how: str, settings: Mapping[str, Any], end: str
 ) -> str:

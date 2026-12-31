@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/testing.md source-sha256=66bee9cfe614 -->
+<!-- i18n: source=docs/guide/testing.md source-sha256=087f42ba261c -->
 # 테스트
 
 ## 롤백하는 테스트
@@ -32,7 +32,7 @@ class RenameTests(RollbackTestCase):
 실행되며(`captureOnCommitCallbacks()`가 필요 없다), `AsyncClient`로 보낸 요청은 테스트가 만든 행을 본다. [세션](sessions-KO.md#테스트에서)을 쓰는 요청은 `self.async_client`나
 `asyncopation.testing.AsyncClient`로 보낸다. 몇 가지는 다르다.
 
-- **모든 태스크가 연결 하나를 같이 쓴다.** `gather()`의 쿼리는 하나씩 차례로 돌기 때문에, 그 사이의 경쟁 상태나 데드락은 테스트에 드러나지 않는다.
+- **모든 태스크가 연결 하나를 같이 쓴다.** `gather()`의 쿼리는 하나씩 차례로 돌기 때문에, 두 연결 사이의 경쟁 상태나 데드락은 테스트에 드러나지 않는다.
   블록 안에서 연결이 필요한 다른 태스크를 기다리면 5초 뒤에 `RuntimeError`가 난다(클래스의 `rollback_timeout`이나 `rolled_back(timeout=...)`로 바꾼다).
 - **취소된 문장은 테스트를 오류로 끝낸다.** 연결을 잃기 때문이다. 쿼리를 감싼 `asyncio.timeout()`이 그 예다.
 - **스스로 커밋하는 것도 테스트를 끝낸다.** MySQL, MariaDB, Oracle의 `CREATE TABLE`, `TRUNCATE` 등과, raw SQL의 `COMMIT`이다.

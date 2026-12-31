@@ -1,10 +1,13 @@
 """Django's own connection inside an open block: writes raise, reads warn (ADR-0016)."""
 
+from types import SimpleNamespace
+from unittest import mock
+
 import pytest
 from psycopg import sql
 
 from asyncopation import TransactionEscapeError, TransactionEscapeWarning
-from asyncopation.connection import django_guard
+from asyncopation.connection import django_guard, registry
 from asyncopation.connection.statements import statement_kind, table_read
 from tests.support.django_guard import (
     READ,
@@ -132,6 +135,23 @@ def test_the_table_of_a_read_is_its_first_one(statement, table):
     named = table_read(statement)
     # then
     assert named == table
+
+
+@pytest.mark.parametrize(("engine", "count"), [("postgresql", 1), ("mysql", 0), ("oracle", 0)])
+def test_a_table_named_dual_is_one_of_the_project_on_postgresql_only(
+    engine, count, recwarn, monkeypatch
+):
+    # given: `alias` is all that the guard may read of the connection (ADR-0016 Decision 1)
+    connection = SimpleNamespace(alias="default")
+    config = SimpleNamespace(engine_name=f"django.db.backends.{engine}")
+    monkeypatch.setattr(registry, "_configs", {"default": config})
+    # when
+    with django_guard.as_if_in_a_block(["default"]):
+        django_guard._checked(
+            mock.Mock(), "SELECT x FROM dual", None, False, {"connection": connection}
+        )
+    # then
+    assert len(recwarn) == count
 
 
 @pytest.mark.parametrize(

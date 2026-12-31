@@ -18,7 +18,17 @@ _DJANGO_S = "django.contrib.auth.backends.ModelBackend"
 
 def lists_ours() -> bool:
     """Our backend or a subclass of it."""
-    return _subclass_index(_OURS, settings.AUTHENTICATION_BACKENDS) >= 0
+    listed = settings.AUTHENTICATION_BACKENDS
+    return _OURS in listed or any(_is_subclass(path) for path in listed if path != _DJANGO_S)
+
+
+def _is_subclass(path: str) -> bool:
+    try:
+        return _subclass_index(_OURS, [path]) >= 0
+    except Exception:
+        # Not only `ImportError`: a backend may need settings that only the server has, and `migrate` and `check` of a
+        # project that does not use ours must not fail for that. A login raises the error.
+        return False
 
 
 def only_model_backends() -> bool:

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=9b436c247dae -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=6ba1efb00ea5 -->
 # Instalação e configuração
 
 ## Instalação
@@ -54,7 +54,8 @@ autenticação e mensagens. `MIDDLEWARE` continua como está. A thread volta em 
 Com um `asgiref` diferente de 3.13 e 3.14, toda requisição recebe sua thread, como no Django, até que uma versão do Asyncopation ofereça suporte a ele.
 
 Um pacote que intercepta o carregamento dos middlewares, como um de tracing, vê `asyncopation._django.middleware.…` em vez dos
-caminhos do Django. Quem lê `settings.MIDDLEWARE` recebe o que você escreveu ali.
+caminhos do Django. Quem lê `settings.MIDDLEWARE` recebe o que você escreveu ali. Se outros handlers são carregados no mesmo momento dez vezes seguidas, os middlewares do Django rodam em uma thread, e um
+`RuntimeWarning` avisa disso.
 
 Scripts e testes chamam por conta própria `await asyncopation.setup()` e `await asyncopation.close(timeout=10)`.
 Usar um banco de dados antes de `setup()` (no caminho das consultas, por exemplo `alist()`) abre o pool dele uma vez, sob demanda, e registra no log
@@ -178,7 +179,7 @@ que a função lança enquanto a tarefa em si não foi cancelada é lançado com
 `CancelledError` como causa (na inicialização ou no empréstimo de um pool do PostgreSQL, como causa do `PoolTimeout`),
 então não cancela o chamador. No sentido inverso, uma função que captura um cancelamento e devolve uma senha não o
 desfaz: a chamada expirou, ou o chamador dela está cancelado, do mesmo jeito. Fechar um pool cancela as
-chamadas em andamento. O erro guardado
+chamadas em andamento. Com `kill_on_cancel`, uma tentativa tem 5 segundos, incluindo a chamada; se ela falha, isso só vai para o log. O erro guardado
 para o PostgreSQL é limpo no próximo sucesso e em `close()`.
 
 No MySQL e no MariaDB a senha devolvida precisa caber em `latin1`: qualquer outro texto lança um `ValueError`
@@ -187,7 +188,7 @@ que nomeia a função e `latin1`, nunca o valor.
 A senha não está em nenhum `repr()` de uma configuração, e o Asyncopation não registra no log nem o resultado nem
 os argumentos de uma conexão. O erro de uma função de senha aparece em uma mensagem de log apenas pelo nome da sua
 classe: o próprio Asyncopation, um hook `on_commit()` robusto, o armazenamento de sessões e os loggers de
-requisições, de segurança, de despacho e de tarefas do Django mostram apenas a classe. Um logger do próprio projeto que registra a exceção em si não é coberto. O filtro desses loggers só é instalado quando um banco de dados tem uma função de senha. Para cobrir loggers
+requisições, de segurança, de despacho e de tarefas do Django mostram apenas a classe. A mensagem de uma inicialização que falha no `LifespanApp` também. Um logger do próprio projeto que registra a exceção em si não é coberto. O filtro desses loggers só é instalado quando um banco de dados tem uma função de senha. Para cobrir loggers
 `django.security.<class>` criados depois da inicialização, ele envolve a fábrica de registros `logging` de
 todo o processo e `makeLogRecord`; um projeto que substitui qualquer uma das duas pode chamar `configure()` de novo antes de `setup()`.
 

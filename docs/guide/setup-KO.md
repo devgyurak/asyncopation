@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=9b436c247dae -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=6ba1efb00ea5 -->
 # 설정
 
 ## 설치
@@ -49,7 +49,7 @@ Django의 security, common, CSRF, X-Frame-Options, CSP, session, authentication,
 
 `asgiref`가 3.13이나 3.14가 아니면 Asyncopation의 릴리스가 지원할 때까지 Django처럼 모든 요청이 스레드를 쓴다.
 
-추적 도구처럼 미들웨어 로딩에 끼어드는 패키지에는 Django의 경로 대신 `asyncopation._django.middleware.…`가 보인다. `settings.MIDDLEWARE`를 읽으면 언제나 직접 쓴 값이 나온다.
+추적 도구처럼 미들웨어 로딩에 끼어드는 패키지에는 Django의 경로 대신 `asyncopation._django.middleware.…`가 보인다. `settings.MIDDLEWARE`를 읽으면 언제나 직접 쓴 값이 나온다. 다른 핸들러가 같은 순간에 로딩하는 일이 열 번 연달아 겹치면 Django의 미들웨어가 스레드에서 실행되고, `RuntimeWarning`이 이를 알린다.
 
 스크립트와 테스트는 `await asyncopation.setup()`과 `await asyncopation.close(timeout=10)`을 직접 호출한다. `setup()` 이전에 데이터베이스를 사용하면(쿼리 경로, 예: `alist()`) 풀이 지연 방식으로 한 번 열리며, lifespan 래퍼 사용을 권장하는 경고가 로그에 남는다. `setup()`은 엔진이 지원되는 모든 데이터베이스(`django.db.backends.postgresql`, MySQL과 MariaDB를 함께 맡는 `django.db.backends.mysql`, `django.db.backends.oracle`, 또는 `ASYNCOPATION["engine"]`에 표준 엔진을 적은 프로젝트 백엔드)를 열고 나머지는 건너뛴다.
 
@@ -156,7 +156,7 @@ async 함수만 받는다. `async def`이거나 `__call__`이 async인 객체이
 오류는 변환되지 않으며 끊긴 연결이 아니다. 함수가 작업 자체는 취소되지 않았는데 내는 `CancelledError`는
 `CancelledError`를 원인으로 한 `OperationalError`로 난다(PostgreSQL 풀의 시작이나 빌릴 때는 `PoolTimeout`의 원인으로),
 그래서 호출자를 취소하지 않는다. 반대로 함수가 취소를 잡고 비밀번호를 돌려주어도 취소는 없던 일이 되지 않는다. 그래도 호출은 시간이 초과된 것이고,
-호출자는 취소된 것이다. 풀을 닫으면 진행 중인 호출이 취소된다. PostgreSQL을 위해 저장한 오류는 다음 성공과 `close()`에서
+호출자는 취소된 것이다. 풀을 닫으면 진행 중인 호출이 취소된다. `kill_on_cancel`은 시도마다 함수 호출까지 합해 5초가 주어지며, 실패하면 로그만 남긴다. PostgreSQL을 위해 저장한 오류는 다음 성공과 `close()`에서
 지워진다.
 
 MySQL과 MariaDB에서는 반환된 비밀번호가 `latin1`에 들어맞아야 한다. 다른 텍스트는 함수와 `latin1`을
@@ -164,7 +164,7 @@ MySQL과 MariaDB에서는 반환된 비밀번호가 `latin1`에 들어맞아야 
 
 비밀번호는 설정의 어떤 `repr()`에도 없고, Asyncopation은 연결의 결과나 인자를 로그에 남기지 않는다.
 비밀번호 함수의 오류는 로그 메시지에 클래스 이름으로만 나타난다. Asyncopation 자체, `robust=True`인 `on_commit()` 훅,
-세션 저장소, Django의 요청, 보안, 디스패치 및 작업 로거 모두 클래스만 보여 준다. 예외 자체를 로그에 남기는 프로젝트 자체 로거는 다루지 않는다. 이 로거들의 필터는 비밀번호 함수가 있는 데이터베이스가 있을 때만 설치된다. 시작 후에 생성되는
+세션 저장소, Django의 요청, 보안, 디스패치 및 작업 로거 모두 클래스만 보여 준다. `LifespanApp`의 시작이 실패했을 때의 메시지도 그렇다. 예외 자체를 로그에 남기는 프로젝트 자체 로거는 다루지 않는다. 이 로거들의 필터는 비밀번호 함수가 있는 데이터베이스가 있을 때만 설치된다. 시작 후에 생성되는
 `django.security.<class>` 로거까지 다루려고 필터는 프로세스 전역의 `logging` 레코드 팩터리와 `makeLogRecord`를 감싼다.
 둘 중 하나를 바꾸는 프로젝트는 `setup()` 전에 `configure()`를 다시 부르면 된다.
 

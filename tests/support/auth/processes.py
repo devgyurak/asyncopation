@@ -9,6 +9,7 @@ from tests.support.lifecycle_scripts import _HEAD, run_isolated
 
 OURS = "asyncopation.auth.backends.ModelBackend"
 SUBCLASS = "tests.support.auth.users.backends.Subclass"
+NEEDS_SETTINGS = "tests.support.auth.users.needs_settings.Backend"
 DJANGO_S = "django.contrib.auth.backends.ModelBackend"
 AUTH = "django.contrib.auth"
 TYPES = "django.contrib.contenttypes"

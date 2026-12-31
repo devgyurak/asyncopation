@@ -1,7 +1,7 @@
 """`exit_core`: the port of `Atomic.__exit__` (ADR-0011 Decisions 6-9), over a scripted loop."""
 
 import pytest
-from django.db import DatabaseError, Error, IntegrityError, OperationalError
+from django.db import DatabaseError, Error, IntegrityError, InterfaceError, OperationalError
 
 from asyncopation import ConcurrentQueryError
 from asyncopation.transaction.core import (
@@ -117,6 +117,17 @@ def test_exit_core_rolls_back_and_reraises_a_failed_commit():
     run = run_scripted(exit_innermost(state, None, broken=False), {0: failure})
     # then
     assert run.requests == [_Commit(), _Rollback()]
+    assert run.error is failure
+
+
+def test_exit_core_sends_nothing_after_a_commit_that_fails_with_an_interface_error():
+    # given: no `DatabaseError`, as when python-oracledb has lost the connection
+    state = outermost()
+    failure = InterfaceError("not connected")
+    # when
+    run = run_scripted(exit_innermost(state, None, broken=False), {0: failure})
+    # then
+    assert run.requests == [_Commit()]
     assert run.error is failure
 
 

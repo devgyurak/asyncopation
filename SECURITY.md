@@ -8,4 +8,4 @@ Say what an attacker can do, how to reproduce it, and which versions of Asyncopa
 driver you use. For this library that is above all SQL injection, data of one request that reaches another
 (connections, transactions, session state), and credentials in logs or errors.
 
-Fixes go into the latest release only. A vulnerability in Django, psycopg or asyncmy itself belongs to that project.
+Fixes go into the latest release only. A vulnerability in Django, psycopg, asyncmy or python-oracledb itself belongs to that project.

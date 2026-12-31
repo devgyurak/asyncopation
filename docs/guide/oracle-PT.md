@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/oracle.md source-sha256=f3e3a28ce60b -->
+<!-- i18n: source=docs/guide/oracle.md source-sha256=34b5b0a8ad24 -->
 # Oracle
 
 > **Um driver, dois conjuntos de conexões.** O Django e o Asyncopation usam o python-oracledb, a partir da mesma entrada em `DATABASES`. O Asyncopation
@@ -19,7 +19,8 @@ pip install "django-asyncopation[oracle]"
   se conecta, o python-oracledb recusa o Thick mode.
 - **Criptografia:** o Thin mode não tem a criptografia de rede nativa. Use TLS.
 
-Para deixar um banco de dados Oracle só para o Django, indique os outros no [seu próprio handler de lifespan](setup-PT.md#configuração): `await asyncopation.setup(["default"])`.
+Para deixar um banco de dados Oracle só para o Django, passe a `setup()` somente os aliases que o Asyncopation deve abrir, no [seu próprio handler de lifespan](setup-PT.md#configuração): `await asyncopation.setup(["default"])`.
+Deixe de fora o banco de dados Oracle e qualquer outro que só o Django use, como o SQLite: `setup()` lança um erro para um que não consegue abrir. Um banco de dados Oracle indicado ali precisa ser utilizável: a versão, o modo e as opções são então erros, não um motivo para pulá-lo.
 
 ## Opções
 
@@ -82,10 +83,10 @@ pare a instrução e espera no máximo 0.5 s pela resposta.
 Os resultados são os do Django, com as regras do próprio Oracle. A maior parte desta lista também vale para o Django; a última parte, não.
 
 **Uma string vazia é NULL.** Quando o Oracle é o banco de dados `default`, `filter(name="")` encontra as linhas em que `name` é NULL, e uma
-[consulta declarada](reading-PT.md#consultas-executadas-com-frequência-declare) comparada com `""` faz o mesmo. Em dois casos, a consulta declarada lança `ValueError` em vez disso, porque não é possível garantir as linhas certas:
+[consulta declarada](reading-PT.md#consultas-executadas-com-frequência-declare) com o filtro `name=""` faz o mesmo. Onde não é possível garantir as linhas certas, a consulta declarada lança `ValueError` em vez disso, por exemplo com:
 
 - um filtro negado em uma consulta com anotações;
-- um filtro sobre uma relação que pode não existir, em uma consulta com anotações, expressões, um XOR e similares.
+- um filtro sobre uma relação que pode não existir, em uma consulta com anotações, expressões, um XOR, `select_for_update()` e similares.
 
 **Não disponíveis**, nem no Django: `ignore_conflicts` e `update_conflicts`, `explain()`, `select_for_update()` com um slice e `contains` de um
 `JSONField`. `abulk_create()` deixa as chaves primárias dos objetos sem valor.
@@ -103,7 +104,7 @@ com uma chave primária própria, como um `UUIDField`. Com uma chave automática
 ### O que é diferente do Django
 
 - **Quando um COMMIT falha**, o Django pode deixar escapar um erro do python-oracledb, que `except django.db.DatabaseError` não captura. O Asyncopation sempre
-  lança um erro de `django.db`; o original é o `__cause__` dele. O Django também mantém os hooks de `on_commit()` do bloco que falhou, e seu próximo
+  lança um erro de `django.db`, que `except django.db.Error` captura; o original é o `__cause__` dele. O Django também mantém os hooks de `on_commit()` do bloco que falhou, e seu próximo
   COMMIT nessa conexão os executa, a menos que um rollback ou um fechamento venha antes. O Asyncopation os descarta junto com o bloco.
 - **Os valores LOB** vêm com sua linha. Onde o Django entrega um `oracledb.LOB` para ler, como em uma coluna de `raw()` que não pertence a nenhum campo, você recebe `str` ou
   `bytes`. Um LOB vazio que não é NULL é `None` em uma coluna dessas e em um `JSONField`. No Oracle 21, uma consulta com `JSONObject()`

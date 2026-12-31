@@ -605,15 +605,23 @@ async def test_a_commit_that_the_server_rolled_back_is_an_integrity_error_and_ke
         assert (raw.terminated, raw.autocommit) == (False, True)
 
 
-async def test_another_error_of_a_commit_closes_the_connection():
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        pytest.param(oracle_error(1555), DatabaseError, id="of-the-server"),
+        pytest.param(client_error("DPY-1001"), InterfaceError, id="of-the-library"),
+    ],
+)
+async def test_another_error_of_a_commit_closes_the_connection(error, expected):
     # given
     async with opened() as (driver, world), driver.connection() as connection:
         raw = world.connections[0]
-        raw.fails["COMMIT"] = oracle_error(1555)
+        raw.fails["COMMIT"] = error
         await connection.begin()
         # when / then
-        with pytest.raises(Exception, match="ORA-01555"):
+        with pytest.raises(expected) as raised:
             await connection.commit()
+        assert type(raised.value) is expected
         assert raw.terminated is True
 
 

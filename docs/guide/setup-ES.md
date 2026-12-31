@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=9b436c247dae -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=6ba1efb00ea5 -->
 # Puesta en marcha
 
 ## Instalación
@@ -54,7 +54,8 @@ autenticación y mensajes. `MIDDLEWARE` queda como está. El hilo vuelve a usars
 Con un `asgiref` distinto de 3.13 y 3.14, cada solicitud recibe su hilo, como en Django, hasta que una versión de Asyncopation lo admita.
 
 Un paquete que se engancha a la carga de los middlewares, como uno de trazado, ve `asyncopation._django.middleware.…` en lugar de
-las rutas de Django. Quien lee `settings.MIDDLEWARE` obtiene lo que escribiste ahí.
+las rutas de Django. Quien lee `settings.MIDDLEWARE` obtiene lo que escribiste ahí. Si otros handlers se cargan en el mismo momento diez veces seguidas, los middlewares de Django se ejecutan en un hilo, y un
+`RuntimeWarning` lo indica.
 
 Los scripts y las pruebas llaman por su cuenta a `await asyncopation.setup()` y `await asyncopation.close(timeout=10)`.
 Usar una base de datos antes de `setup()` (la ruta de las consultas, p. ej. `alist()`) abre su pool una sola vez, de forma diferida, y registra una
@@ -178,7 +179,7 @@ que la función lanza mientras la tarea en sí no está cancelada se lanza como 
 `CancelledError` como causa (en el arranque o el préstamo de un pool de PostgreSQL, como causa del `PoolTimeout`),
 así que no cancela al llamador. Al revés, una función que captura una cancelación y devuelve una contraseña no la
 anula: la llamada ha vencido, o su llamador está cancelado, de todos modos. Cerrar un pool cancela las
-llamadas en curso. El error guardado
+llamadas en curso. Con `kill_on_cancel`, un intento tiene 5 segundos, incluida la llamada; si falla, solo queda en el log. El error guardado
 para PostgreSQL se borra con el siguiente éxito y con `close()`.
 
 En MySQL y MariaDB la contraseña devuelta debe caber en `latin1`: cualquier otro texto lanza un `ValueError`
@@ -187,7 +188,7 @@ que nombra la función y `latin1`, nunca el valor.
 La contraseña no está en ningún `repr()` de una configuración, y Asyncopation no registra ni el resultado ni
 los argumentos de una conexión. El error de una función de contraseña aparece en un mensaje de log solo por el
 nombre de su clase: el propio Asyncopation, un hook `on_commit()` robusto, el almacén de sesiones y los loggers
-de solicitudes, de seguridad, de despacho y de tareas de Django muestran solo la clase. Un logger propio del proyecto que registra la excepción en sí no está cubierto. El filtro de estos loggers se instala solo cuando una base de datos tiene una función de contraseña. Para cubrir los loggers
+de solicitudes, de seguridad, de despacho y de tareas de Django muestran solo la clase. También el mensaje de un arranque que falla en `LifespanApp`. Un logger propio del proyecto que registra la excepción en sí no está cubierto. El filtro de estos loggers se instala solo cuando una base de datos tiene una función de contraseña. Para cubrir los loggers
 `django.security.<class>` creados después del arranque, envuelve la fábrica de registros `logging`
 de todo el proceso y `makeLogRecord`; un proyecto que reemplaza cualquiera de las dos puede llamar a `configure()` de nuevo antes de `setup()`.
 

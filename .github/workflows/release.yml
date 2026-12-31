@@ -72,9 +72,9 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           cd "$RUNNER_TEMP"
-          uv run --no-project --isolated --with "$(ls "$GITHUB_WORKSPACE"/dist/*.whl)[postgresql,mysql]" \
+          uv run --no-project --isolated --with "$(ls "$GITHUB_WORKSPACE"/dist/*.whl)[postgresql,mysql,oracle]" \
             --with "psycopg[binary]" \
-            python -c "import asyncopation, asyncopation.errors, asyncopation.drivers.postgresql, asyncopation.drivers.mysql, os; assert asyncopation.__version__ == os.environ['VERSION']"
+            python -c "import asyncopation, asyncopation.errors, asyncopation.drivers.postgresql, asyncopation.drivers.mysql, asyncopation.drivers.oracle, os; assert asyncopation.__version__ == os.environ['VERSION']"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: dist

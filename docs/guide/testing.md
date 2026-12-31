@@ -31,7 +31,7 @@ The code under test behaves as in production: `async_atomic(durable=True)` works
 `captureOnCommitCallbacks()`), and a request through `AsyncClient` sees the rows of the test. For [sessions](sessions.md#in-tests) use `self.async_client` or
 `asyncopation.testing.AsyncClient`. A few things differ:
 
-- **All tasks share one connection.** The queries of a `gather()` run one after the other, so a test shows no race or deadlock between them. A task
+- **All tasks share one connection.** The queries of a `gather()` run one after the other, so a test shows no race or deadlock between two connections. A task
   that waits inside a block for another task that needs the connection gets a `RuntimeError` after 5 seconds (`rollback_timeout` of the class, or `rolled_back(timeout=...)`).
 - **A cancelled statement ends the test** with an error, because its connection is lost. This concerns `asyncio.timeout()` around a query, for example.
 - **What commits by itself ends it too:** `CREATE TABLE`, `TRUNCATE` and the like on MySQL, MariaDB and Oracle, and a `COMMIT` in raw SQL.

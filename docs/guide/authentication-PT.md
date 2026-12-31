@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/authentication.md source-sha256=1e15abb7da6c -->
+<!-- i18n: source=docs/guide/authentication.md source-sha256=9a125bc5420b -->
 # Autenticação
 
 O Django lê o usuário de uma requisição, e as permissões de um usuário, com o próprio ORM. Uma view assíncrona que os solicita precisa de uma thread e de uma segunda conexão com o banco de
@@ -86,7 +86,7 @@ Até lá, uma sessão mantém o backend do seu login: `await request.auser()` de
   [`AsyncModel`](writing-PT.md#asyncmodel-a-sintaxe-do-django) ou tenha um `asave()` próprio. Em vez disso, coloque esse código [no backend](#código-em-torno-da-verificação-de-uma-senha).
 - Um modelo de usuário que sobrescreve `save()` sem um [`asave()`](writing-PT.md#modelos-que-sobrescrevem-save) é recusado por `aauthenticate()` e `alogin()`, porque um login salva o usuário. `manage.py check` avisa sobre isso
   (`asyncopation.W003`).
-- O Django relata um `USERNAME_FIELD` que não é único como erro somente com o próprio backend. Com o nosso é o mesmo erro (`auth.E003`), ao lado do aviso do Django (`auth.W004`).
+- O Django relata um `USERNAME_FIELD` que não é único como erro somente com o próprio backend. Com o nosso, sozinho ou com o do Django, é o mesmo erro (`auth.E003`), ao lado do aviso do Django (`auth.W004`). Com uma subclasse ou outro backend na lista há apenas o aviso.
 - Crie uma subclasse do backend para alterar `user_can_authenticate()`, `_get_user_permissions()` ou `_get_group_permissions()`; os dois últimos retornam um QuerySet.
 - **Um backend que recusa usuários fica sozinho na lista.** O Django pergunta ao próximo backend quando um diz não, então um `ModelBackend` atrás de `MembersOnly` deixa entrar quem `MembersOnly` recusa. Uma subclasse tem um caminho
   próprio, então as sessões da classe que ela substitui terminam.

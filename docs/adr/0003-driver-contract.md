@@ -170,7 +170,7 @@ class Capabilities:  # driver/runtime facts only - never SQL shape
    without frames: the `PoolTimeout` has it as its cause and the `OperationalError` has the
    `PoolTimeout` as its cause; the next success and `close()` clear it. Approved by the maintainer
    with ADR-0027.*
-   *Clarified 2026-12-31 by ADR-0027 (Decision 9): a login that fails, times out or is cancelled gives up the local
+   *Clarified 2026-12-31 by ADR-0027 Decision 9 (#160, PR #174): a login that fails, times out or is cancelled gives up the local
    variables of the library's frames on every database, also in the errors behind the one that is raised.*
    *Amended 2026-12-30 (#160, PR #174): a failed or cancelled pool startup forgets the stored error
    before and after cleanup, so a late failure of a call still running or starting while it closes is

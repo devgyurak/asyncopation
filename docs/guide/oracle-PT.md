@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/oracle.md source-sha256=96de308b5da7 -->
+<!-- i18n: source=docs/guide/oracle.md source-sha256=d5dbf4c8976b -->
 # Oracle
 
 > **Um driver, dois conjuntos de conexões.** O Django e o Asyncopation usam o python-oracledb, a partir da mesma entrada em `DATABASES`. O Asyncopation
@@ -19,8 +19,8 @@ pip install "django-asyncopation[oracle]"
   se conecta, o python-oracledb recusa o Thick mode.
 - **Criptografia:** o Thin mode não tem a criptografia de rede nativa. Use TLS.
 
-Para deixar um banco de dados Oracle só para o Django, passe a `setup()` os aliases de todos os outros bancos de dados, no [seu próprio handler de lifespan](setup-PT.md#configuração). Com o banco de dados Oracle como `"legacy"`: `await asyncopation.setup(["default"])`.
-Um banco de dados Oracle indicado ali precisa ser utilizável: a versão, o modo e as opções são então erros, não um motivo para pulá-lo.
+Para deixar um banco de dados Oracle só para o Django, passe a `setup()` somente os aliases que o Asyncopation deve abrir, no [seu próprio handler de lifespan](setup-PT.md#configuração): `await asyncopation.setup(["default"])`.
+Deixe de fora o banco de dados Oracle e qualquer outro que só o Django use, como o SQLite: `setup()` lança um erro para um que não consegue abrir. Um banco de dados Oracle indicado ali precisa ser utilizável: a versão, o modo e as opções são então erros, não um motivo para pulá-lo.
 
 ## Opções
 

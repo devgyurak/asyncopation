@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/oracle.md source-sha256=96de308b5da7 -->
+<!-- i18n: source=docs/guide/oracle.md source-sha256=d5dbf4c8976b -->
 # Oracle
 
 > **드라이버는 하나, 연결은 두 종류다.** Django와 Asyncopation은 같은 `DATABASES` 항목으로 python-oracledb를 함께 쓴다. Asyncopation은
@@ -19,8 +19,8 @@ pip install "django-asyncopation[oracle]"
   모든 데이터베이스에서 시작이 실패한다. Asyncopation이 연결한 뒤에는 python-oracledb가 Thick 모드를 거부한다.
 - **암호화:** Thin 모드에는 Oracle 고유의 네트워크 암호화가 없다. TLS를 쓴다.
 
-Oracle 데이터베이스를 Django에만 맡기려면 [직접 만든 lifespan 핸들러](setup-KO.md#구성)에서 `setup()`에 나머지 데이터베이스의 별칭을 모두 넘긴다.
-Oracle 데이터베이스가 `"legacy"`라면 `await asyncopation.setup(["default"])`다. 여기에 이름을 적은 Oracle 데이터베이스는 쓸 수 있어야 한다. 이때는
+Oracle 데이터베이스를 Django에만 맡기려면 [직접 만든 lifespan 핸들러](setup-KO.md#구성)에서 `setup()`에 Asyncopation이 열 별칭만 넘긴다:
+`await asyncopation.setup(["default"])`. Oracle 데이터베이스와, SQLite처럼 Django만 쓰는 다른 데이터베이스는 뺀다. 열 수 없는 데이터베이스를 넘기면 `setup()`이 오류를 낸다. 여기에 이름을 적은 Oracle 데이터베이스는 쓸 수 있어야 한다. 이때는
 버전, 모드, 옵션이 맞지 않으면 건너뛰지 않고 오류를 낸다.
 
 ## 옵션

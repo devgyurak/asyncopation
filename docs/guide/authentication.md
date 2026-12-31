@@ -85,7 +85,7 @@ A session keeps the backend of its login until then: `await request.auser()` of 
   [`AsyncModel`](writing.md#asyncmodel-djangos-spelling) or has an `asave()` of its own. Put such code [into the backend](#code-around-the-check-of-a-password) instead.
 - A user model that overrides `save()` without an [`asave()`](writing.md#models-that-override-save) is refused by `aauthenticate()` and `alogin()`, because a login saves the user. `manage.py check` says so
   (`asyncopation.W003`).
-- Django reports a `USERNAME_FIELD` that is not unique as an error only for its own backend. With ours it is the same error (`auth.E003`), beside Django's warning (`auth.W004`).
+- Django reports a `USERNAME_FIELD` that is not unique as an error only for its own backend. With ours, alone or with Django's, it is the same error (`auth.E003`), beside Django's warning (`auth.W004`). With a subclass or another backend in the list there is only the warning.
 - Subclass the backend to change `user_can_authenticate()`, `_get_user_permissions()` or `_get_group_permissions()`; the last two return a QuerySet.
 - **A backend that refuses users is listed alone.** Django asks the next backend when one says no, so a `ModelBackend` behind `MembersOnly` lets in whom `MembersOnly` refuses. A subclass has a path of its
   own, so the sessions of the class that it replaces end.

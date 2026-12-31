@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=9b436c247dae -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=a203c7f05a2e -->
 # Puesta en marcha
 
 ## Instalación
@@ -178,7 +178,7 @@ que la función lanza mientras la tarea en sí no está cancelada se lanza como 
 `CancelledError` como causa (en el arranque o el préstamo de un pool de PostgreSQL, como causa del `PoolTimeout`),
 así que no cancela al llamador. Al revés, una función que captura una cancelación y devuelve una contraseña no la
 anula: la llamada ha vencido, o su llamador está cancelado, de todos modos. Cerrar un pool cancela las
-llamadas en curso. El error guardado
+llamadas en curso. La conexión de `kill_on_cancel` tiene 5 segundos en total, incluida la llamada; si falla, solo queda en el log. El error guardado
 para PostgreSQL se borra con el siguiente éxito y con `close()`.
 
 En MySQL y MariaDB la contraseña devuelta debe caber en `latin1`: cualquier otro texto lanza un `ValueError`
@@ -187,7 +187,7 @@ que nombra la función y `latin1`, nunca el valor.
 La contraseña no está en ningún `repr()` de una configuración, y Asyncopation no registra ni el resultado ni
 los argumentos de una conexión. El error de una función de contraseña aparece en un mensaje de log solo por el
 nombre de su clase: el propio Asyncopation, un hook `on_commit()` robusto, el almacén de sesiones y los loggers
-de solicitudes, de seguridad, de despacho y de tareas de Django muestran solo la clase. Un logger propio del proyecto que registra la excepción en sí no está cubierto. El filtro de estos loggers se instala solo cuando una base de datos tiene una función de contraseña. Para cubrir los loggers
+de solicitudes, de seguridad, de despacho y de tareas de Django muestran solo la clase. También el mensaje de un arranque que falla en `LifespanApp`. Un logger propio del proyecto que registra la excepción en sí no está cubierto. El filtro de estos loggers se instala solo cuando una base de datos tiene una función de contraseña. Para cubrir los loggers
 `django.security.<class>` creados después del arranque, envuelve la fábrica de registros `logging`
 de todo el proceso y `makeLogRecord`; un proyecto que reemplaza cualquiera de las dos puede llamar a `configure()` de nuevo antes de `setup()`.
 

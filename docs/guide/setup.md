@@ -180,6 +180,7 @@ as an `OperationalError` with the `CancelledError` as its cause (on a PostgreSQL
 borrow, as the cause of the `PoolTimeout`), so it does not cancel the caller. The other way round, a
 function that catches a cancellation and returns a password does not undo it: the call has timed out,
 or its caller is cancelled, all the same. Closing a pool cancels the calls under way.
+The connection of `kill_on_cancel` has 5 seconds in all, the call included; when it fails, that is only logged.
 The error stored for PostgreSQL is cleared by the next success and by `close()`.
 
 On MySQL and MariaDB the returned password must fit in `latin1`: any other text raises a `ValueError`
@@ -188,7 +189,7 @@ naming the function and `latin1`, never the value.
 The password is not in any `repr()` of a configuration, and Asyncopation logs neither the result nor
 the arguments of a connection. A password function's error appears in a log message only by its class
 name: Asyncopation itself, a robust `on_commit()` hook, the session store and Django's request,
-security, dispatch and task loggers all show only the class. A project's own logger that logs the
+security, dispatch and task loggers all show only the class. So does the message of a start that fails in `LifespanApp`. A project's own logger that logs the
 exception itself is not covered. The filter for these loggers is installed only when a database has a
 password function. To cover `django.security.<class>` loggers created after startup,
 it wraps the process-wide `logging` record factory and `makeLogRecord`; a project that

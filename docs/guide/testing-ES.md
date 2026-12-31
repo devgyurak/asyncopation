@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/testing.md source-sha256=66bee9cfe614 -->
+<!-- i18n: source=docs/guide/testing.md source-sha256=087f42ba261c -->
 # Pruebas
 
 ## Pruebas que se revierten
@@ -32,7 +32,7 @@ El código que se prueba se comporta como en producción: `async_atomic(durable=
 `captureOnCommitCallbacks()`), y una solicitud a través de `AsyncClient` ve las filas de la prueba. Para las [sesiones](sessions-ES.md#en-las-pruebas) usa `self.async_client` o
 `asyncopation.testing.AsyncClient`. Algunas cosas son diferentes:
 
-- **Todas las tareas comparten una sola conexión.** Las consultas de un `gather()` se ejecutan una tras otra, así que una prueba no muestra ninguna condición de carrera ni deadlock entre ellas. Una tarea
+- **Todas las tareas comparten una sola conexión.** Las consultas de un `gather()` se ejecutan una tras otra, así que una prueba no muestra ninguna condición de carrera ni deadlock entre dos conexiones. Una tarea
   que dentro de un bloque espera a otra tarea que necesita la conexión recibe un `RuntimeError` después de 5 segundos (`rollback_timeout` de la clase, o `rolled_back(timeout=...)`).
 - **Una sentencia cancelada termina la prueba** con un error, porque se pierde su conexión. Esto afecta, por ejemplo, a un `asyncio.timeout()` alrededor de una consulta.
 - **Lo que confirma por sí mismo también la termina:** `CREATE TABLE`, `TRUNCATE` y similares en MySQL, MariaDB y Oracle, y un `COMMIT` en SQL directo.

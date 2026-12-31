@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/testing.md source-sha256=66bee9cfe614 -->
+<!-- i18n: source=docs/guide/testing.md source-sha256=087f42ba261c -->
 # Testes
 
 ## Testes com rollback
@@ -32,7 +32,7 @@ O código testado se comporta como em produção: `async_atomic(durable=True)` f
 `captureOnCommitCallbacks()`), e uma requisição por meio de `AsyncClient` vê as linhas do teste. Para as [sessões](sessions-PT.md#nos-testes) use `self.async_client` ou
 `asyncopation.testing.AsyncClient`. Algumas coisas diferem:
 
-- **Todas as tarefas compartilham uma conexão.** As consultas de um `gather()` são executadas uma após a outra, então um teste não revela nenhuma condição de corrida nem deadlock entre elas. Uma tarefa
+- **Todas as tarefas compartilham uma conexão.** As consultas de um `gather()` são executadas uma após a outra, então um teste não revela nenhuma condição de corrida nem deadlock entre duas conexões. Uma tarefa
   que espera dentro de um bloco por outra tarefa que precisa da conexão recebe um `RuntimeError` depois de 5 segundos (`rollback_timeout` da classe, ou `rolled_back(timeout=...)`).
 - **Uma instrução cancelada encerra o teste** com um erro, porque sua conexão é perdida. Isso afeta, por exemplo, `asyncio.timeout()` em volta de uma consulta.
 - **O que confirma por conta própria também o encerra:** `CREATE TABLE`, `TRUNCATE` e similares no MySQL, MariaDB e Oracle, e um `COMMIT` em SQL puro.

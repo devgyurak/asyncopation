@@ -18,8 +18,8 @@ pip install "django-asyncopation[oracle]"
   connected, python-oracledb refuses Thick mode.
 - **Encryption:** Thin mode has no native network encryption. Use TLS.
 
-To leave an Oracle database to Django alone, give `setup()` the aliases of all the other databases, in [your own lifespan handler](setup.md#configure). With the Oracle database as `"legacy"`: `await asyncopation.setup(["default"])`.
-An Oracle database that is named there has to be usable: the version, the mode and the options are then errors, not a reason to skip it.
+To leave an Oracle database to Django alone, give `setup()` only the aliases that Asyncopation shall open, in [your own lifespan handler](setup.md#configure): `await asyncopation.setup(["default"])`.
+Leave out the Oracle database and every other that only Django uses, such as SQLite: `setup()` raises for one that it cannot open. An Oracle database that is named there has to be usable: the version, the mode and the options are then errors, not a reason to skip it.
 
 ## Options
 

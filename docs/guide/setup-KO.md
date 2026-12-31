@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=9b436c247dae -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=a203c7f05a2e -->
 # 설정
 
 ## 설치
@@ -156,7 +156,7 @@ async 함수만 받는다. `async def`이거나 `__call__`이 async인 객체이
 오류는 변환되지 않으며 끊긴 연결이 아니다. 함수가 작업 자체는 취소되지 않았는데 내는 `CancelledError`는
 `CancelledError`를 원인으로 한 `OperationalError`로 난다(PostgreSQL 풀의 시작이나 빌릴 때는 `PoolTimeout`의 원인으로),
 그래서 호출자를 취소하지 않는다. 반대로 함수가 취소를 잡고 비밀번호를 돌려주어도 취소는 없던 일이 되지 않는다. 그래도 호출은 시간이 초과된 것이고,
-호출자는 취소된 것이다. 풀을 닫으면 진행 중인 호출이 취소된다. PostgreSQL을 위해 저장한 오류는 다음 성공과 `close()`에서
+호출자는 취소된 것이다. 풀을 닫으면 진행 중인 호출이 취소된다. `kill_on_cancel`의 연결은 호출까지 합해 5초 안에 끝나야 하며, 실패하면 로그만 남긴다. PostgreSQL을 위해 저장한 오류는 다음 성공과 `close()`에서
 지워진다.
 
 MySQL과 MariaDB에서는 반환된 비밀번호가 `latin1`에 들어맞아야 한다. 다른 텍스트는 함수와 `latin1`을
@@ -164,7 +164,7 @@ MySQL과 MariaDB에서는 반환된 비밀번호가 `latin1`에 들어맞아야 
 
 비밀번호는 설정의 어떤 `repr()`에도 없고, Asyncopation은 연결의 결과나 인자를 로그에 남기지 않는다.
 비밀번호 함수의 오류는 로그 메시지에 클래스 이름으로만 나타난다. Asyncopation 자체, `robust=True`인 `on_commit()` 훅,
-세션 저장소, Django의 요청, 보안, 디스패치 및 작업 로거 모두 클래스만 보여 준다. 예외 자체를 로그에 남기는 프로젝트 자체 로거는 다루지 않는다. 이 로거들의 필터는 비밀번호 함수가 있는 데이터베이스가 있을 때만 설치된다. 시작 후에 생성되는
+세션 저장소, Django의 요청, 보안, 디스패치 및 작업 로거 모두 클래스만 보여 준다. `LifespanApp`의 시작이 실패했을 때의 메시지도 그렇다. 예외 자체를 로그에 남기는 프로젝트 자체 로거는 다루지 않는다. 이 로거들의 필터는 비밀번호 함수가 있는 데이터베이스가 있을 때만 설치된다. 시작 후에 생성되는
 `django.security.<class>` 로거까지 다루려고 필터는 프로세스 전역의 `logging` 레코드 팩터리와 `makeLogRecord`를 감싼다.
 둘 중 하나를 바꾸는 프로젝트는 `setup()` 전에 `configure()`를 다시 부르면 된다.
 

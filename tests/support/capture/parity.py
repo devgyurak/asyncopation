@@ -50,7 +50,7 @@ class Parity:
 def shape(sql: str) -> str:
     """The statement type: `SELECT`, `BEGIN`, `SAVEPOINT`, `RELEASE SAVEPOINT`, ... (Django's and
     asyncopation's text differ: quoted savepoint ids, the descriptive text of ADR-0005)."""
-    words = sql.upper().split()
+    words = sql.upper().removeprefix("-- ").split()  # Django only logs a release on Oracle
     if words[:2] == ["ROLLBACK", "TO"]:
         return "ROLLBACK TO SAVEPOINT"
     if words[0] == "RELEASE":

@@ -74,7 +74,8 @@ branch only gets a failed check (`pr-target.yml`):
 CI (`ci.yml`) runs on every pull
 request and on pushes to `develop` and `main`, so back-merges and bypass merges are checked too. Its `proxy` job
 (measurements and part of the suite behind PgBouncer and ProxySQL, ADR-0015) runs on those pushes and on
-pull requests labelled `proxy`: label one that touches `drivers/`, `connection/` or the proxy services. Commit/PR titles use one prefix:
+pull requests labelled `proxy`: label one that touches `drivers/`, `connection/` or the proxy services. Its `oracle` job
+runs the integration suite on Oracle Database Free 23, in two halves (ADR-0024). Commit/PR titles use one prefix:
 `ADD:` `FIX:` `REF:` `DEL:` `DOCS:` `UPT:` (the `commit` skill).
 
 ## 3. Sub-agents
@@ -99,13 +100,13 @@ pull requests labelled `proxy`: label one that touches `drivers/`, `connection/`
 | Format, lint | ruff | edit hook, `make lint`, pre-commit, CI |
 | Types | ty | `make typecheck`, CI |
 | Layers | import-linter | `make guard`, pre-commit, CI |
-| Architecture rules (A1xx/A2xx, incl. A102: `django.db.connections` only via the `swapped` swap in `_django/connections.py`, imported only by `compile/scope.py`, and the read-only `configured_databases()` there, imported only by `connection/lifecycle.py`; A103: dynamic imports and introspection attributes; A101: the Django modules that import `MySQLdb` (`mysql.base`, `mysql.introspection`) and `django.utils.module_loading` are banned, in the `import M`, `from M import n` and `from P import M` forms; A104: psycopg and the names Django modules re-export from it only in `drivers/` (table in `tools/guards/reexports.py`; adapter helpers via `_django/postgresql_adapters.py`, importable only by `drivers/postgresql`; Django's `mogrify` nowhere); A106: `adapt_method_mode` only in the ASGI handler; A203: private Django imports only in `asyncopation._django`; the ledger's `[[dependency]]` rows, e.g. asgiref, are validated for shape by the guard and pinned by the drift test, not by A202) | `tools/guards` | edit hook, `make guard`, pre-commit, CI |
+| Architecture rules (A1xx/A2xx, incl. A102: `django.db.connections` only via the `swapped` swap in `_django/connections.py`, imported only by `compile/scope.py`, and the read-only `configured_databases()` there, imported only by `connection/lifecycle.py`; A103: dynamic imports and introspection attributes; A101: the Django modules that import `MySQLdb` (`mysql.base`, `mysql.introspection`) and `django.utils.module_loading` are banned, in the `import M`, `from M import n` and `from P import M` forms; A104: the drivers (psycopg, asyncmy, oracledb) and the names Django modules re-export from one only in `drivers/` (table in `tools/guards/reexports.py`; adapter helpers via `_django/postgresql_adapters.py`, importable only by `drivers/postgresql`; Django's `mogrify` nowhere); A106: `adapt_method_mode` only in the ASGI handler; A107: functions that hash a password only in `_django/passwords.py`; A203: private Django imports only in `asyncopation._django`; the ledger's `[[dependency]]` rows, e.g. asgiref, are validated for shape by the guard and pinned by the drift test, not by A202) | `tools/guards` | edit hook, `make guard`, pre-commit, CI |
 | Test rules: GWT, zero control flow (T1xx-T3xx) | `tools/guards` | same |
 | Language: English + translations (L1xx/L2xx) | `tools/guards` | same |
 | Agent config drift | `tools/agentsync.py --check` | `make agents-check`, pre-commit, CI |
-| Correctness | pytest differential tests on 3 backends; `compose_sql` also against the pure-Python psycopg; the drift suite (`tests/unit/django_drift`) and the MySQL wrapper unit tests (`tests/unit/compile`, which include the "no `MySQLdb` loaded" subprocess checks) also in the integration job, where mysqlclient is installed and `ASYNCOPATION_REQUIRE_MYSQLDB=1` turns the skipped MySQL wrapper drift test into a failure; the unit tests (`tests/unit`) also on Python 3.12 and 3.14, in the integration job's PostgreSQL legs (the `check` job runs them on the default Python) | `make test-int`, `make test-compose-python`, `make test-unit`, CI matrix |
+| Correctness | pytest differential tests on 4 backends (Oracle: `make test-oracle`; 23 for every PR in `ci.yml`, 21 every night in `oracle.yml`); `compose_sql` also against the pure-Python psycopg; the drift suite (`tests/unit/django_drift`) and the MySQL wrapper unit tests (`tests/unit/compile`, which include the "no `MySQLdb` loaded" subprocess checks) also in the integration job, where mysqlclient is installed and `ASYNCOPATION_REQUIRE_MYSQLDB=1` turns the skipped MySQL wrapper drift test into a failure; the unit tests (`tests/unit`) also on Python 3.12 and 3.14, in the integration job's PostgreSQL legs (the `check` job runs them on the default Python) | `make test-int`, `make test-compose-python`, `make test-unit`, CI matrix |
 | Upstream drift | `tests/unit/django_drift` (ledger, asgiref pin) | `make test-unit`, CI; the `django-main` canary job runs it (minus `django_pin` tests) together with `tests/unit/compile` (mysqlclient installed, `ASYNCOPATION_REQUIRE_MYSQLDB=1`; the steps `django-drift` / `integration-drift` in `ci.yml` are found by id and compared whole, except `name`, by `test_pin_marker.py`), the rest of `tests/unit` and `tests/integration` against Django main |
-| End to end | uvicorn + httpx | `make test-e2e`, CI (PostgreSQL, MySQL and MariaDB) |
+| End to end | uvicorn + httpx | `make test-e2e`, CI (PostgreSQL, MySQL, MariaDB and Oracle 23; Oracle 21 every night) |
 | Security | Trivy: known vulnerabilities in `uv.lock`, Dockerfile mistakes, secrets (HIGH and CRITICAL fail; `trivy.yaml`) | `make trivy`, CI (`trivy.yml`: every PR and push, and `develop` weekly) |
 | Performance | micro + k6 harness | `make bench-micro` / `make bench`, CI (manual / nightly) |
 | Branch flow | GitHub settings and rulesets + `branch-policy.yml` + `pr-target.yml` + `CODEOWNERS` | every push, PR and tag |
@@ -163,7 +164,7 @@ release pull request turns that heading into `## [X.Y.Z] - <date>` and adds a ne
 The tag starts `.github/workflows/release.yml`. It stops unless the tag is a version, its commit is on
 `main` and passed CI there, and the CHANGELOG has a section for it (`tools/release.py`). It then sets the
 version from the tag (`pyproject.toml` keeps `0.0.0`), points the README's relative links at the files of the tag (PyPI shows it
-without the repository), builds, installs the wheel once, publishes to
+without the repository), builds, installs the wheel once with all three drivers, publishes to
 PyPI, and creates the GitHub release: the CHANGELOG section, then the merged pull requests by label
 (`.github/release.yml`).
 

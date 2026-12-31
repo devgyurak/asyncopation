@@ -61,27 +61,33 @@ use Asyncopation; look for the `a*` methods on `objects`, related managers (`aad
 - **Your own `save()`, `delete()`, QuerySet and manager methods** are synchronous. A call that would skip one is refused until you say what the
   async version is (`@async_override`), a read such as `acount()` too. `on_delete=SET(function)` with a function that queries needs `@async_version_of` ([writing](writing.md)).
 - **Tests.** Django's `TestCase` wraps a test in a transaction on Django's connection. Asyncopation does not see
-  what the test created there, and what it writes is not rolled back. Use `TransactionTestCase`, or
-  committed data ([testing](testing.md)).
+  what the test created there, and what it writes is not rolled back. Use `RollbackTestCase`, and create the rows with `aobjects`
+  ([testing](testing.md)). Tests with factories built on Django's ORM stay with `TransactionTestCase`.
 
 ## What stays with Django
 
-Migrations, the admin, sessions, authentication (`request.auser()`, `aauthenticate()`), forms and synchronous
-views keep using Django's connection, in a thread when called from async code. That is safe next to
-Asyncopation. `ATOMIC_REQUESTS` does not work with async views in Django either: use `@async_atomic` on the view.
+Migrations, the admin, forms and synchronous
+views keep using Django's connection, in a thread when called from async code. So do sessions and authentication (`request.auser()`, `aauthenticate()`), until you choose the
+[session engine](sessions.md) and the [authentication backend](authentication.md) of Asyncopation. That is safe next to Asyncopation. `ATOMIC_REQUESTS` does not work with async views in Django either: use `@async_atomic` on the view.
 
 ## Known limitations
 
-- Databases: PostgreSQL, MySQL and MariaDB. SQLite and Oracle are not supported.
+- Databases: PostgreSQL, MySQL, MariaDB and Oracle. SQLite is not supported. Oracle works in python-oracledb's Thin mode only and has
+  [differences of its own](oracle.md#what-is-different-on-oracle).
 - Django 6.1 only: Asyncopation uses internals of the ORM, so each Django minor needs its own release.
 - ASGI only (or the server of [django-bolt](api-frameworks.md#django-bolt)): a pool belongs to an event loop, and under WSGI every async view runs in a loop of its own.
 - Refused with `NotImplementedError`, because the async version would skip your code: overrides of `save()` and `delete()`, and of the read and write methods of a QuerySet or
   manager class, without a [declared async version](writing.md#queryset-and-manager-classes-with-their-own-methods), overrides of the internal steps `_insert()`, `_batched_insert()`, `_raw_delete()` and `_earliest()`, and relation
   descriptors of your own.
 - Not called, without an error: a `count()` or another read method that a **manager** class overrides, and an `iterator()`: Django's `acount()` and `aiterator()` do not
-  call them either. Also an override of `_fetch_all()`, `__iter__()`, `aiterator()` or `__aiter__()`, a method set on a QuerySet instance, and one that a package patches onto Django's `QuerySet` class itself, which **Django does call**: check the packages that you use for them. `get_queryset()` and chaining methods of your own apply.
+  call them either. Three more are not called either, although **Django does call them**: an override of `_fetch_all()`, `__iter__()`, `aiterator()` or `__aiter__()`, a method set on a QuerySet instance, and one that a package patches onto Django's `QuerySet` class itself. Check the packages that you use for them. `get_queryset()` and chaining methods of your own apply.
 - A custom `on_delete` handler gets a collector that records, which has [a part of Django's methods](writing.md#your-own-code-in-a-deletion).
 - A cancelled statement on MySQL and MariaDB goes on running on the server, unless you turn on
-  `kill_on_cancel` ([MySQL](mysql.md)).
+  `kill_on_cancel` ([MySQL](mysql.md)). On Oracle a statement that waits for a lock goes on too ([Oracle](oracle.md#cancelled-statements)).
 - Django's deprecation warnings can point at a file of Asyncopation instead of yours
   ([reading](reading.md)).
+- Changing passwords: `DATABASES[alias]["ASYNCOPATION"]["password"]` takes an async function for
+  Asyncopation's connections; Django's own connections need a backend subclass in `ENGINE` and
+  `ASYNCOPATION["engine"]`. Packages that read their own keys from `OPTIONS`, such as
+  django-iam-dbauth, cannot be used on the same alias, and the IAM example was not tested against a
+  real RDS instance ([setup](setup.md#passwords-from-a-function)).

@@ -43,7 +43,9 @@ comprehensions are forbidden anywhere in a test module - no exceptions, no suppr
 | Dir | Needs | Notes |
 |---|---|---|
 | `tests/unit/` | nothing | pure Python; no DB access (pytest-django blocks it) |
-| `tests/integration/` | `make db-up` | auto-marked `integration`; runs per backend via `ASYNCOPATION_DB`; on MySQL/MariaDB the `kill_on_cancel` tests create a user per driver through the root account, as e2e does |
+| `tests/integration/` | `make db-up` | auto-marked `integration`; runs per backend via `ASYNCOPATION_DB`; on MySQL/MariaDB the `kill_on_cancel` and password tests (`tests/support/passwords.py`) create users through the root account, as e2e does |
+| `tests/integration/oracle/` | `make oracle-up` | the Oracle driver, on a table of its own, and the reads and writes that differ on Oracle (#157); skipped unless `ASYNCOPATION_DB=oracle`. `make test-oracle` runs the whole integration suite |
+| `tests/integration/testing/` | `make db-up` | `rolled_back()` and `RollbackTestCase` (ADR-0025). The latter, and the fixtures of the guide, run in processes of their own on the sample modules `tests/support/rollback/sample_*.py`; on PostgreSQL one run creates and drops `test_asyncopation_parallel_<checkout>` and its clones |
 | `tests/integration/proxy/` | `make proxy-up` | connection-proxy measurements (issue #89; `proxysql/` needs `make proxysql-up`); skipped unless `ASYNCOPATION_DB_PROXY` is set (`make test-proxy`, `make test-proxysql`) |
 | `tests/e2e/` | `make db-up` | boots uvicorn on the harness site, or on `examples/api_frameworks` (`test_api_frameworks.py`; `test_django_bolt.py` with bolt's own server); auto-marked `e2e`; runs per backend via `ASYNCOPATION_DB`; on MySQL/MariaDB it creates a user per server through the root account (`ASYNCOPATION_DB_ROOT_PASSWORD`, see the `test-db` skill); refuses `ASYNCOPATION_DB_PROXY` |
 | `tests/support/` | - | the only place for helper logic; has its own unit tests when non-trivial |
@@ -75,7 +77,7 @@ Async connections cannot see the sync test transaction, so pytest-django's defau
   is committed once per session. Never write in these tests.
 - Tests that write use `writable_db`; it re-seeds (committed) after the test.
 - `tests/e2e/test_api_frameworks.py` and `test_django_bolt.py` write through their server into a kept database of its own
-  (`test_asyncopation_examples`): unique names (`unique()`), and no assertion about the other rows.
+  (`test_asyncopation_examples`; on Oracle the one schema of all tests): unique names (`unique()`), and no assertion about the other rows.
 - Allowed alternative for write tests: a **scratch-table fixture**. The test creates and drops
   its own table through a `tests/support` helper (e.g. `create_scratch_table` /
   `drop_scratch_table` in `tests/support/drivers/admin.py`, wrapped by the `scratch` fixture in
@@ -128,7 +130,8 @@ counts the ROLLBACK, or COMMIT and ROLLBACK, it still tries, and on MySQL / Mari
 calls, the reconnection's setup statement; counts per backend in Decision 7); an outermost COMMIT or
 ROLLBACK that is the first to find the loss is counted on both sides, Django adding the ROLLBACK
 after a failed COMMIT and, on MySQL / MariaDB, its reconnection's setup statement; inside a
-`TestCase` a rolled-back sync `atomic()` is a savepoint (4 queries against 3).
+`TestCase` a rolled-back sync `atomic()` is a savepoint (4 queries against 3). Oracle differs after a failed COMMIT and in the
+release of a savepoint: see the amendment of 2026-12-27 in Decision 7.
 Add Hypothesis strategies when adding QuerySet features. Generated `only()`/`defer()` specs may
 be invalid (`FieldError`, same type on both sides); use `valid_deferred_specs()` when rows are needed.
 
@@ -139,7 +142,8 @@ async driver and through a synchronous Django `DatabaseWrapper` built from the s
 `tests/support/mysql_reference.py`, against mysqlclient). See the `differential-testing` skill.
 
 ## Backends
-Every integration test must pass on postgresql, mysql and mariadb. Backend-specific behaviour
+Every integration test must pass on postgresql, mysql, mariadb and oracle (Oracle 23 runs in CI for
+every pull request and 21 every night, `make test-oracle` locally; `ORACLE_FROM_23_ONLY` and `ORACLE_BEFORE_23_ONLY` mark what differs). Backend-specific behaviour
 is expressed with parametrize ids or separate tests marked
 `@pytest.mark.skipif(VENDOR != ..., reason=...)` - never with `if` in the test body.
 

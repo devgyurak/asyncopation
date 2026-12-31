@@ -1,6 +1,6 @@
 ---
 name: test-db
-description: Start, stop, reset and troubleshoot the docker-compose test databases (PostgreSQL 17, MySQL 8.4, MariaDB 11.8) and the PgBouncer and ProxySQL proxy services, and select the backend or proxy for tests. Use when tests cannot connect or a backend- or proxy-specific run is needed.
+description: Start, stop, reset and troubleshoot the docker-compose test databases (PostgreSQL 17, MySQL 8.4, MariaDB 11.8, Oracle 23) and the PgBouncer and ProxySQL proxy services, and select the backend or proxy for tests. Use when tests cannot connect or a backend- or proxy-specific run is needed.
 ---
 # Test databases
 
@@ -9,18 +9,21 @@ description: Start, stop, reset and troubleshoot the docker-compose test databas
 | PostgreSQL 17 | `postgres` | 25432 | `postgresql` (default) |
 | MySQL 8.4 | `mysql` | 23306 | `mysql` |
 | MariaDB 11.8 | `mariadb` | 23307 | `mariadb` |
+| Oracle Free 23 | `oracle` (profile `oracle`) | 21530 | `oracle` |
 
 User/password/database: `asyncopation` / `asyncopation` / `asyncopation`. Data lives on tmpfs.
 The MySQL/MariaDB root password is `asyncopation` too: the e2e lifespan tests (a user
-per server process) and the `kill_on_cancel` integration tests (a user per driver, `aokill_<epoch>_<hex>`,
-so a KILL reaches no other session) use it to create users (the test account has no GRANT OPTION). It is
-read from `ASYNCOPATION_DB_ROOT_PASSWORD` when set.
+per server process), the `kill_on_cancel` integration tests (a user per driver, `aokill_<epoch>_<hex>`,
+so a KILL reaches no other session) and the password tests (a user per test, `aopw_<epoch>_<hex>`) use it
+to create users (the test account has no GRANT OPTION). The password tests also create roles/users on
+PostgreSQL and Oracle through their admin connections. It is read from
+`ASYNCOPATION_DB_ROOT_PASSWORD` when set.
 
 `harness/settings.py` reads `ASYNCOPATION_DB` (backend), `ASYNCOPATION_DB_HOST`,
 `ASYNCOPATION_DB_NAME` (the e2e/bench servers point at the test database),
 `ASYNCOPATION_DB_USER` (default `asyncopation`; the e2e lifespan server on MySQL/MariaDB logs in as
 its own `e2e_<epoch>_<hex>` user so its processlist sessions are countable),
-`ASYNCOPATION_ASGI_HANDLER` (`django`: the site runs on Django's ASGI handler, not ours), `ASYNCOPATION_CONN_MAX_AGE`, `ASYNCOPATION_DB_POOL` (the pool's `max_size`; on PostgreSQL it turns on
+`ASYNCOPATION_ASGI_HANDLER` (`django`: the site runs on Django's ASGI handler, not ours), `ASYNCOPATION_CONN_MAX_AGE`, `ASYNCOPATION_DB_POOL` (the pool's `max_size`; on PostgreSQL and Oracle it turns on
 Django's pool too) and `ASYNCOPATION_LOG_LEVEL` (the root logger level, default `WARNING`).
 
 ```bash
@@ -31,6 +34,26 @@ make db-reset                      # down + up
 make test-int ASYNCOPATION_DB=mariadb
 make db-psql / make db-mysql       # interactive shells
 ```
+
+## Oracle (issue #157)
+`make db-up` does not start it: the image has 6.5 GB and the server takes 2 GB of memory. CI runs it for every pull request.
+
+```bash
+make oracle-up                     # the image is ASYNCOPATION_ORACLE_IMAGE (default gvenzl/oracle-free:23-slim-faststart)
+make test-oracle                   # tests/integration, about 40 minutes; one folder: make test-oracle ORACLE_TESTS=tests/integration/oracle
+```
+
+The run also logs in as `system`, with the password of the test user: it looks at the sessions, and tells the listener how many there are
+(`informed_listener` in `harness/oracle_listener.py`). Without that login the run ends with an error before the first test.
+
+The service name is `FREEPDB1` (`ASYNCOPATION_ORACLE_SERVICE`). Oracle 21 has another one, and runs every night in `.github/workflows/oracle.yml`:
+`ASYNCOPATION_ORACLE_IMAGE=gvenzl/oracle-xe:21-slim-faststart ASYNCOPATION_ORACLE_SERVICE=XEPDB1`, for `make oracle-up` and for the tests.
+The harness knows the version by the service: `Invoice.total` is not stored on 21. `SELECT` without `FROM` and `DROP TABLE IF EXISTS` need 23.
+
+There is no separate test database: the tables go into the schema of the user `asyncopation`, because creating a user and a tablespace for them, as
+Django does by default, needs an administrator (`TEST` in `harness/settings.py`). They stay there after a run, and the next one fills them again.
+`make bench` and the API framework examples of `make test-e2e` use the same schema: start a new container (`make db-down`, `make oracle-up`) between them and
+`make test-oracle`.
 
 ## Connection proxies (issue #89)
 PgBouncer 1.26.1 in front of `postgres`, one service per pooling mode (compose profile `proxy`,

@@ -1,6 +1,6 @@
 ---
 name: translate-docs
-description: Keep -XX translations (README-KO.md, docs/guide/*-KO.md, docs/workflow-KO.md, docs/design/plan-KO.md) in sync with their English sources and stamp the i18n header. Use when guards report L201/L202/L203 or after editing a translated English document.
+description: Keep -XX translations (README and docs/guide in Spanish -ES, Korean -KO and Portuguese -PT; docs/workflow.md and docs/design/plan.md in Korean) in sync with their English sources and stamp the i18n header. Use when guards report L201/L202/L203 or after editing a translated English document.
 ---
 # Translate docs
 
@@ -12,5 +12,6 @@ description: Keep -XX translations (README-KO.md, docs/guide/*-KO.md, docs/workf
    - `uv run python -m tools.guards i18n-stamp <translation>`;
    - `uv run python -m tools.guards <translation>` must be clean.
 3. Adding a language: add the code to `languages` in `docs/i18n.toml`, list it under the
-   documents in `[required]`, create the files, stamp them.
+   documents in `[required]`, create the files, stamp them, link the new README from the language
+   line of every `README*.md`, and add its register to the **translator** agent.
 4. Adding a translated document: add it to `[required]`, create `<stem>-<LANG>.md`, stamp it.

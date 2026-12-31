@@ -7,7 +7,8 @@ is imported here.
 from __future__ import annotations
 
 import functools
-from types import ModuleType
+import traceback
+from types import FrameType, ModuleType
 from typing import NoReturn
 
 from django.db import (
@@ -75,6 +76,39 @@ def raise_as(exc: BaseException, mapped: BaseException | None) -> NoReturn:
         raise mapped from exc
     finally:
         del exc, mapped
+
+
+def clear_library_frames(exc: BaseException, library: str) -> None:
+    """Empty the frames of ``library``, and those below them, in the tracebacks of ``exc``, of its
+    causes and of its contexts.
+
+    For an error of a login: the library's frames hold the password (arguments, the packet to send),
+    and an error report of Django shows the variables of every frame. The frames of the project keep
+    theirs, also those of an error that it was handling, which is a context of this one.
+    """
+    pending: list[BaseException] = [exc]
+    seen: set[int] = set()
+    try:
+        while pending:
+            current = pending.pop()
+            if id(current) in seen:
+                continue
+            seen.add(id(current))
+            frames = current.__traceback__
+            while frames is not None and not _is_of(frames.tb_frame, library):
+                frames = frames.tb_next
+            traceback.clear_frames(frames)
+            pending.extend(
+                error for error in (current.__cause__, current.__context__) if error is not None
+            )
+    finally:
+        del exc, pending
+        current = frames = None
+
+
+def _is_of(frame: FrameType, library: str) -> bool:
+    name = str(frame.f_globals.get("__name__"))
+    return name == library or name.startswith(f"{library}.")
 
 
 def raise_mapped(exc: BaseException, dbapi: ModuleType) -> NoReturn:

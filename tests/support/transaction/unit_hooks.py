@@ -48,6 +48,15 @@ def cancelling_hook() -> None:
     raise asyncio.CancelledError()
 
 
+def password_failing_hook(error: BaseException) -> Callable[[], Any]:
+    """A callback that raises a marked password-function error."""
+
+    async def hook() -> None:
+        raise error
+
+    return hook
+
+
 async def _append_later(log: list[str], name: str) -> None:
     log.append(name)
 

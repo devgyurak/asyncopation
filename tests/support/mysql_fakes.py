@@ -31,6 +31,14 @@ class FakeRaw:
         return False
 
 
+class _FakeCond:
+    async def __aenter__(self) -> _FakeCond:
+        return self
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        return None
+
+
 class FakePool:
     def __init__(self, raws: list[FakeRaw], acquire_error: BaseException | None = None) -> None:
         self._raws = list(raws)
@@ -38,6 +46,23 @@ class FakePool:
         self.released: list[FakeRaw] = []
         self.size = len(raws)
         self.freesize = len(raws)
+        self._minsize = 0
+        self.cond = _FakeCond()
+        self.fill_error: BaseException | None = None
+        self.filled: list[int] = []
+        self.closed = False
+        self.waited = False
+
+    async def fill_free_pool(self, override_min: bool = False) -> None:
+        self.filled.append(self._minsize)
+        if self.fill_error is not None:
+            raise self.fill_error
+
+    def close(self) -> None:
+        self.closed = True
+
+    async def wait_closed(self) -> None:
+        self.waited = True
 
     async def acquire(self) -> FakeRaw:
         if self._acquire_error is not None:
@@ -118,6 +143,55 @@ async def acquire_error_when_the_pool_is_closing() -> BaseException | None:
     except Exception as exc:
         return exc
     return None
+
+
+@dataclass(frozen=True)
+class FillOutcome:
+    error: BaseException | None
+    create_minsize: Any
+    pool_minsize: int
+    filled: list[int]
+    closed: bool
+    waited: bool
+    driver_open: bool
+
+
+async def open_and_fill(error: BaseException | None = None) -> FillOutcome:
+    """`MySQLDriver.open()` with a fake pool that records its min_size warm-up."""
+    from unittest import mock
+
+    from asyncopation.drivers.mysql import MySQLDriver
+    from tests.support.mysql_server import MYSQL_8_4, server_data
+
+    seen: dict[str, Any] = {}
+    pool = FakePool([])
+    pool.fill_error = error
+
+    async def create_pool(**kwargs: Any) -> FakePool:
+        seen.update(kwargs)
+        return pool
+
+    driver = offline_my_driver(None, ASYNCOPATION={"pool": {"min_size": 2, "max_size": 4}})
+    raised: BaseException | None = None
+    with (
+        mock.patch("asyncmy.create_pool", create_pool),
+        mock.patch.object(
+            MySQLDriver, "_probe", mock.AsyncMock(return_value=server_data(MYSQL_8_4))
+        ),
+    ):
+        try:
+            await driver.open()
+        except BaseException as exc:
+            raised = exc
+    return FillOutcome(
+        raised,
+        seen.get("minsize"),
+        pool._minsize,
+        list(pool.filled),
+        pool.closed,
+        pool.waited,
+        driver._pool is not None,
+    )
 
 
 async def create_pool_kwargs(
@@ -507,3 +581,147 @@ async def restore_with_a_failing_first_attempt() -> tuple[Exception, bool, list[
     except Exception as raised:
         return raised, raw.connected, list(raw.calls)
     raise AssertionError("commit() must raise when the autocommit restore fails")
+
+
+class HangingPool:
+    """A pool whose acquire never returns (for borrow timeout diagnostics)."""
+
+    size = 0
+    freesize = 0
+
+    async def acquire(self) -> Any:
+        await asyncio.Event().wait()
+
+    async def release(self, raw: Any) -> None:
+        return None
+
+
+@dataclass(frozen=True)
+class StaleTimeoutOutcome:
+    error: BaseException | None
+    cause: BaseException | None
+    stale: BaseException
+
+
+async def borrow_timeout_with_stale_password_diagnostic() -> StaleTimeoutOutcome:
+    """A static-password borrow times out after another alias's call timed out in the same context."""
+    from asyncopation.drivers import passwords
+    from asyncopation.drivers.passwords import PasswordFunction
+    from tests.support.passwords import borrow_error
+
+    async def hang(alias: str) -> Any:
+        await asyncio.Event().wait()
+
+    stale: BaseException | None = None
+    try:
+        async with asyncio.timeout(0.01):
+            await PasswordFunction("tokens", hang, 30.0)()
+    except TimeoutError as exc:
+        stale = passwords.interrupted_call(exc)
+    assert stale is not None
+    driver = offline_my_driver(
+        None, ASYNCOPATION={"pool": {"min_size": 0, "max_size": 1, "timeout": 0.05}}
+    )
+    use_pool(driver, HangingPool(), max_size=1)
+    outcome = await borrow_error(driver)
+    error = outcome.error
+    cause = None if error is None else error.__cause__
+    return StaleTimeoutOutcome(error, cause, stale)
+
+
+class StuckPool:
+    """A pool whose ``wait_closed()`` never returns and whose free connections close synchronously."""
+
+    def __init__(self) -> None:
+        self.connections = [AbruptConnection(), AbruptConnection()]
+        self._free = list(self.connections)
+        self.closed = False
+        self.wait_started = False
+
+    def close(self) -> None:
+        self.closed = True
+
+    async def wait_closed(self) -> None:
+        self.wait_started = True
+        await asyncio.Event().wait()
+
+
+class AbruptConnection:
+    def __init__(self) -> None:
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@dataclass(frozen=True)
+class StuckCloseOutcome:
+    elapsed: float
+    wait_started: bool
+    free_closed: list[bool]
+
+
+async def close_stuck_pool(monkeypatch: Any) -> StuckCloseOutcome:
+    """`_close_pool` with a stuck drain records the bound and closes remaining free connections."""
+    import time
+
+    from asyncopation.drivers.mysql import driver as driver_module
+
+    monkeypatch.setattr(driver_module, "_CLOSE_TIMEOUT", 0.1)
+    pool = StuckPool()
+    started = time.monotonic()
+    await driver_module._close_pool(pool)
+    elapsed = time.monotonic() - started
+    return StuckCloseOutcome(
+        elapsed,
+        pool.wait_started,
+        [connection.closed for connection in pool.connections],
+    )
+
+
+class CancelDuringDrainPool:
+    """A pool whose cancelled drain cancels the caller during ``_close_pool``'s second loop."""
+
+    def __init__(self, caller: asyncio.Task[Any]) -> None:
+        self.caller = caller
+        self.connections = [AbruptConnection(), AbruptConnection()]
+        self._free = list(self.connections)
+        self.wait_closed_called = False
+
+    def close(self) -> None:
+        pass
+
+    async def wait_closed(self) -> None:
+        self.wait_closed_called = True
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.caller.cancel()
+            raise
+
+
+@dataclass(frozen=True)
+class CancelDuringDrainOutcome:
+    error: BaseException | None
+    cancelled: bool
+    connections_closed: list[bool]
+
+
+async def cancel_during_pool_drain_cleanup(monkeypatch: Any) -> CancelDuringDrainOutcome:
+    """Cancel the caller while ``_close_pool`` awaits an already-cancelled drain."""
+    from asyncopation.drivers.mysql import driver as driver_module
+
+    monkeypatch.setattr(driver_module, "_CLOSE_TIMEOUT", 0.01)
+    caller = asyncio.current_task()
+    assert caller is not None
+    pool = CancelDuringDrainPool(caller)
+    error: BaseException | None = None
+    try:
+        await driver_module._close_pool(pool)
+    except BaseException as exc:
+        error = exc
+    return CancelDuringDrainOutcome(
+        error,
+        isinstance(error, asyncio.CancelledError),
+        [connection.closed for connection in pool.connections],
+    )

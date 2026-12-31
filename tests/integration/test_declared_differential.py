@@ -8,9 +8,11 @@ from django.utils.connection import ConnectionDoesNotExist
 
 from asyncopation import Param, aq, declare
 from harness.catalog.models import Author, Book, Tag
+from tests.support.backends import EMPTY_STRING_IS_A_VALUE
 from tests.support.declared import (
+    COMPARED_ZOO_FIELDS,
+    EMPTY_KEY,
     QUERIES,
-    ZOO_FIELDS,
     compare_declared,
     gathered_names,
     locked,
@@ -57,7 +59,7 @@ async def test_the_other_methods_give_the_object_or_the_error_of_django(async_en
     assert compared.declared == compared.django_s
 
 
-@pytest.mark.parametrize("field", ZOO_FIELDS)
+@pytest.mark.parametrize("field", COMPARED_ZOO_FIELDS)
 async def test_every_type_of_column_is_prepared_as_by_django(async_env, field):
     # given
     query = await zoo_query(field)
@@ -68,6 +70,16 @@ async def test_every_type_of_column_is_prepared_as_by_django(async_env, field):
     assert compared.declared == compared.django_s
     assert compared.statements == compared.django_statements
     assert compared.kept == query.kept
+
+
+@EMPTY_STRING_IS_A_VALUE
+async def test_an_empty_string_for_a_key_is_a_value_as_any_other(async_env):
+    # when
+    compared = await compare_declared(EMPTY_KEY)
+    # then
+    assert compared.declared == compared.django_s
+    assert compared.statements == compared.django_statements
+    assert compared.kept == EMPTY_KEY.kept
 
 
 @pytest.mark.parametrize("op", ["alist", "aget", "afirst"])

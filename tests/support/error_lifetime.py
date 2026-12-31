@@ -20,6 +20,7 @@ from asyncopation import aq, async_atomic
 from asyncopation.connection.executor import pin
 from harness.catalog.models import Author
 from harness.settings import VENDOR
+from tests.support.bare_select import FROM_NO_TABLE, SELECT_1
 from tests.support.executors.ops import raised_by
 from tests.support.live_backend import terminate_backend
 from tests.support.transaction.live_sql import (
@@ -32,7 +33,7 @@ from tests.support.transaction.live_sql import (
     select_sql,
 )
 
-BAD_SQL = "SELECT asyncopation_no_such_column"
+BAD_SQL = f"SELECT asyncopation_no_such_column{FROM_NO_TABLE}"
 MISSING_DATABASE = "asyncopation_no_such_database"
 LONE_SURROGATE = "\udc80"  # not encodable: a client side error that is no database error
 
@@ -178,7 +179,7 @@ async def _killed_statement(table: str, watch: Watch) -> None:
     watch(marker)
     async with async_atomic():
         await terminate_backend(await backend_pid())
-        await current().fetch_all("SELECT 1", None)
+        await current().fetch_all(SELECT_1, None)
 
 
 async def _killed_commit(table: str, watch: Watch) -> None:
@@ -195,6 +196,10 @@ def _driver(**kwargs: Any) -> Any:
         from tests.support.drivers import build_driver
 
         return build_driver(**kwargs)
+    if VENDOR == "oracle":
+        from tests.support.oracle_live import built_driver
+
+        return built_driver(**kwargs)
     from tests.support.mysql_env import build_my_driver
 
     return build_my_driver(**kwargs)
@@ -276,6 +281,7 @@ LONG_STREAM_SQL = {
         "SELECT REPEAT('x', 10000) FROM n JOIN (SELECT 1 FROM n LIMIT 20) AS m"
     ),
     "mariadb": "SELECT REPEAT('x', 10000) FROM seq_1_to_20000",
+    "oracle": "SELECT RPAD('x', 4000, 'x') FROM DUAL CONNECT BY LEVEL <= 50000",
 }[VENDOR]
 
 SCENARIOS: dict[str, Scenario] = {

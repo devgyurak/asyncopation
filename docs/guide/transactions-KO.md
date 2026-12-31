@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/transactions.md source-sha256=718684166efe -->
+<!-- i18n: source=docs/guide/transactions.md source-sha256=af55ba17fd59 -->
 # 동시성과 트랜잭션
 
 트랜잭션 밖에서는 문장마다 풀에서 연결을 따로 빌리므로 `asyncio.gather` 아래의 문장이 병렬로 실행된다. `async_atomic`은 async
@@ -36,14 +36,14 @@ Asyncopation이 검사한다([ADR-0016](../adr/0016-django-connection-guard.md))
 | `await asave(obj)`, `await Tag.aobjects.acreate(...)`, `await adelete(obj)` | 블록에 들어간다 |
 | `await obj.asave()`, `await Tag.objects.acreate(...)`, `await obj.adelete()`, `await book.tags.aadd(tag)` | `TransactionEscapeError`를 내고 아무것도 쓰지 않는다 |
 | Django가 실행하는 `Book.objects.select_for_update()` | `TransactionEscapeError`를 낸다 |
-| `await Tag.objects.aget(...)`, `await request.auser()` | `TransactionEscapeWarning`과 함께 실행된다. 블록이 쓴 것을 보지 못한다 |
+| `await Tag.objects.aget(...)`, [Asyncopation의 백엔드](authentication-KO.md) 없는 `await request.auser()` | `TransactionEscapeWarning`과 함께 실행된다. 블록이 쓴 것을 보지 못한다 |
 
 - **`sync_to_async` 헬퍼, 동기 시그널 리시버, 서드파티 코드**도 검사한다. 블록의 자식 태스크에서도 검사하고, 블록이 끝난 뒤에는
   검사하지 않는다.
 - **검사하지 못해** 여전히 조용히 블록을 벗어날 수 있는 것도 있다. 컨텍스트를 넘기지 않는 코드(`loop.run_in_executor()`, 직접
   시작한 `threading.Thread`), `cursor.callproc()`와 드라이버 자체의 커서, `asyncopation` 앱이 준비되기 전에 Django가 연 연결,
   같은 데이터베이스를 가리키는 다른 별칭이 그렇다.
-- **가끔만 쓰는 호출이 있다.** `request.auser()`는 `SECRET_KEY`를 바꾼 뒤 세션을 갱신하고, 데이터베이스 캐시는 읽을 때 만료된
+- **가끔만 쓰는 호출이 있다.** `request.auser()`는 `SECRET_KEY`를 바꾼 뒤 세션을 갱신하고([Asyncopation의 세션 엔진](sessions-KO.md)이면 블록의 연결에서), 데이터베이스 캐시는 읽을 때 만료된
   항목을 지우며, `ContentType.objects.get_for_model()`은 없는 행을 추가한다. 블록 앞에서 부르거나 허용한다.
 - **Asyncopation의 메서드가 여는 트랜잭션도 해당한다.** `adelete()`, `aget_or_create()`, `aupdate_or_create()`는 트랜잭션을 열기
   때문에, 동기 리시버가 쓰기를 하면 호출이 실패하고 롤백된다.

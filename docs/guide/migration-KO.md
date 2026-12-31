@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/migration.md source-sha256=8465b0d1a753 -->
+<!-- i18n: source=docs/guide/migration.md source-sha256=4edc17955043 -->
 # Django 기본 async ORM에서 옮겨오기
 
 Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레드에서(`sync_to_async`), 요청마다 한 번에 하나씩
@@ -59,17 +59,19 @@ Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레�
 - **직접 정의한 `save()`, `delete()`, QuerySet과 매니저의 메서드**는 동기 코드다. 이것을 건너뛰게 되는 호출은 async 버전이 무엇인지 알려줄
   때까지(`@async_override`) 거부된다. `acount()` 같은 읽기도 마찬가지다. 쿼리하는 함수를 쓰는 `on_delete=SET(함수)`에는 `@async_version_of`가 필요하다([쓰기](writing-KO.md)).
 - **테스트.** Django의 `TestCase`는 테스트를 Django 연결의 트랜잭션으로 감싼다. 테스트가 거기서 만든 데이터는 Asyncopation에
-  보이지 않고, Asyncopation이 쓴 것은 롤백되지 않는다. `TransactionTestCase`나 커밋된 데이터를 쓴다([테스트](testing-KO.md)).
+  보이지 않고, Asyncopation이 쓴 것은 롤백되지 않는다. `RollbackTestCase`를 쓰고 행은 `aobjects`로 만든다([테스트](testing-KO.md)).
+  Django ORM으로 만든 팩토리를 쓰는 테스트는 `TransactionTestCase`를 계속 쓴다.
 
 ## Django에 남는 것
 
-마이그레이션, admin, 세션, 인증(`request.auser()`, `aauthenticate()`), 폼, 동기 뷰는 계속 Django의 연결을 쓰며, async 코드에서
-부르면 스레드에서 실행된다. Asyncopation과 함께 써도 안전하다. `ATOMIC_REQUESTS`는 Django에서도 async 뷰와 함께 쓸 수 없으니
+마이그레이션, admin, 폼, 동기 뷰는 계속 Django의 연결을 쓰며, async 코드에서
+부르면 스레드에서 실행된다. 세션과 인증(`request.auser()`, `aauthenticate()`)도 Asyncopation의 [세션 엔진](sessions-KO.md)과 [인증 백엔드](authentication-KO.md)를 고르기 전까지는 그렇다. Asyncopation과 함께 써도 안전하다. `ATOMIC_REQUESTS`는 Django에서도 async 뷰와 함께 쓸 수 없으니
 뷰에 `@async_atomic`을 붙인다.
 
 ## 알려진 제한
 
-- 데이터베이스: PostgreSQL, MySQL, MariaDB. SQLite와 Oracle은 지원하지 않는다.
+- 데이터베이스: PostgreSQL, MySQL, MariaDB, Oracle. SQLite는 지원하지 않는다. Oracle은 python-oracledb의 Thin 모드에서만 되고
+  [다른 점](oracle-KO.md#oracle에서-다른-점)이 있다.
 - Django 6.1만 지원한다. ORM 내부를 쓰므로 Django 마이너 버전마다 새 릴리스가 필요하다.
 - ASGI(또는 [django-bolt](api-frameworks-KO.md#django-bolt)의 서버)만 지원한다. 풀은 이벤트 루프에 속하는데, WSGI에서는 async 뷰마다 자기 루프에서 실행된다.
 - async 버전이 사용자의 코드를 건너뛰게 되므로 `NotImplementedError`로 거부하는 것:
@@ -78,5 +80,9 @@ Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레�
 - 오류 없이 호출되지 않는 것: **매니저** 클래스에서 오버라이드한 `count()` 같은 읽기 메서드와 `iterator()`. Django의 `acount()`와 `aiterator()`도 이것을 호출하지
   않는다. `_fetch_all()`, `__iter__()`, `aiterator()`, `__aiter__()`의 오버라이드, QuerySet 인스턴스에 직접 붙인 메서드, 패키지가 Django의 `QuerySet` 클래스 자체를 패치한 메서드도 호출되지 않는데, 이것은 **Django라면 호출한다**. 쓰고 있는 패키지에 있는지 확인한다. `get_queryset()`과 직접 만든 체이닝 메서드는 적용된다.
 - 직접 만든 `on_delete` 핸들러는 기록하는 collector를 받으며, 거기에는 [Django 메서드의 일부](writing-KO.md#삭제에서-실행되는-직접-만든-코드)만 있다.
-- MySQL과 MariaDB에서 취소된 문장은 `kill_on_cancel`을 켜지 않으면 서버에서 계속 실행된다([MySQL](mysql-KO.md)).
+- MySQL과 MariaDB에서 취소된 문장은 `kill_on_cancel`을 켜지 않으면 서버에서 계속 실행된다([MySQL](mysql-KO.md)). Oracle에서는 락을 기다리는 문장이 계속된다([Oracle](oracle-KO.md#취소된-문장)).
 - Django의 deprecation 경고가 호출한 파일이 아니라 Asyncopation의 파일을 가리킬 수 있다([읽기](reading-KO.md)).
+- 비밀번호가 바뀌는 경우: `DATABASES[alias]["ASYNCOPATION"]["password"]`는 Asyncopation의 연결에 쓸 async 함수를 받는다.
+  Django 자체 연결에는 `ENGINE`의 백엔드 서브클래스와 `ASYNCOPATION["engine"]`이 필요하다. django-iam-dbauth처럼
+  `OPTIONS`에서 자기 키를 읽는 패키지는 같은 별칭에서 쓸 수 없으며, IAM 예제는 실제
+  RDS 인스턴스로 시험하지 않았다([설정](setup-KO.md#함수에서-비밀번호를-받기)).

@@ -24,7 +24,7 @@ Phase 3). #15 implements it in stacked PRs: `aq()`, `aobjects` and the engine-bu
 instance is constructed: code in `__init__`, `pre_init` / `post_init` or a `from_db()` override before
 `super().from_db()` returns sees `FETCH_ONE`, and a lazy load there raises `SynchronousOnlyOperation`, ADR-0010 Decision 1's
 mark), and `afetch()` loads forward
-foreign keys / one-to-ones, reverse one-to-ones, generic foreign keys (with the ContentType rows a cold cache misses) and deferred fields (with the nested loads of the keys a relation reads) on PostgreSQL, MySQL and MariaDB.
+foreign keys / one-to-ones, reverse one-to-ones, generic foreign keys (with the ContentType rows a cold cache misses) and deferred fields (with the nested loads of the keys a relation reads) on PostgreSQL, MySQL, MariaDB and Oracle.
 ADR-0019 ([`AsyncModel`](adr/0019-async-model.md), #120): `query.model.AsyncModel` puts Django's names
 `asave()`, `adelete()` and `arefresh_from_db()` in front of `Model`'s and hands over to the same functions; `_django.overrides` finds
 a model's own methods, `_django.refresh` is the port of `refresh_from_db`, `query.refresh` its entry.
@@ -36,7 +36,9 @@ change for another reason is compiled every time.
 ADR-0016 ([Django's own connection inside an open block](adr/0016-django-connection-guard.md)): `configure()` puts a
 check in front of every statement of Django's connections (`_django.guard` hooks it in through `connection_created`,
 `connection.django_guard` decides, `connection.statements` reads the keywords). Inside an open block of the same alias a write or a row
-lock raises `TransactionEscapeError`, a read warns, `allow_django_connection()` lets both pass. It originates no statement
+lock raises `TransactionEscapeError`, a read warns, `allow_django_connection()` lets both pass. In tests an alias that `rolled_back()` holds, and those of a `RollbackTestCase`
+class, count like one with an open block, in the whole process (ADR-0025 Decision 8);
+there the session store refuses that synchronous code loads or deletes a session (`refuse_session_use()`, ADR-0026 Decision 4). It originates no statement
 and reads no `django.db.connections`.
 ADR-0017 ([instances of a plain model](adr/0017-plain-model-instances.md), #118): the materializer builds the
 instances of a model without `__init__` / `from_db` / `__setattr__` overrides, `pre_init` / `post_init` receivers or special field
@@ -45,6 +47,21 @@ ADR-0018 ([an ASGI handler that starts a thread only when a request needs one](a
 `asyncopation.asgi.get_asgi_application()` returns `_django.handler.ASGIHandler`. It loads eight of Django's middlewares as subclasses
 that run on the event loop (`_django.middleware`) and calls `response.close()` in the request's thread (`_django.threads`, through
 Django's own adapter) only when synchronous code ran there or a foreign receiver, a cache or a closer needs it.
+ADR-0026 ([authentication and database sessions](adr/0026-authentication-and-sessions.md), #159): `SESSION_ENGINE = "asyncopation.sessions.db"`. `_django.sessions` marks the class and
+tells the session middleware of the handler whether a store may be saved on the event loop: only our store itself, with Django's model, manager and serializer and no receiver.
+`_django.client` is Django's `AsyncClient` with the middlewares of the handler, for tests that roll back.
+`asyncopation.auth` has the backend for `AUTHENTICATION_BACKENDS` and `alogin()`. Hashes are made in a thread by `_django.passwords`; `_django.last_login` takes the place of Django's receiver of `user_logged_in`,
+which leaves the write to `alogin()` while that is running; `_django.user_model` serves the system check.
+ADR-0027 ([database passwords from a function](adr/0027-changing-database-passwords.md), #160): `DATABASES[alias]["ASYNCOPATION"]["password"]`
+is an async function awaited for every connection a driver opens (pool, probe and `kill_on_cancel`), with a per-borrow timeout; its `str` result
+wins over `PASSWORD` and over a password in `OPTIONS`. `drivers/passwords.py` is vendor-neutral: it checks the function (only a real `async def` or
+async `__call__`, not a synchronous function marked with `inspect.markcoroutinefunction`) and its result (`latin1` on MySQL/MariaDB too), wraps an
+error in the private `PasswordCallError` so that no driver library translates it, marks it so `is_disconnect()` returns `False`, and keeps the last
+PostgreSQL error without frames as the cause of the pool's `PoolTimeout` (a failed PostgreSQL startup forgets it before cleanup and closes to completion despite cancellation; a startup timeout captures the active
+call's timeout as the cause before closing). Password errors are shown by class only in logs (including robust `on_commit()` hooks, the database session store, and a record filter in `connection.password_logs`, installed only when a database has a password function, on Asyncopation's loggers and Django's request/security/dispatch/task loggers, also for `django.security.<class>` child loggers created later; it wraps the process-wide `logging` record factory and `makeLogRecord`, which `configure()` reinstalls if another library replaced them) and in `lifespan.startup.failed`. `ASYNCOPATION["engine"]` names the
+canonical engine beside a project backend in `ENGINE`; an invalid value is reported by type only, `AliasConfig.engine_name` stays canonical for the
+engine factory, compile wrapper and rollback traits, and `django.contrib.gis` engines stay refused. A `functools.partial` subclass with a synchronous `__call__` and a callable proxy forwarding an async `__code__` are refused; an independently cancelled future or a `CancelledError` the function raises while our task is not cancelled becomes an `OperationalError` with it as cause (on a PostgreSQL pool startup or borrow, as the cause of the `PoolTimeout`). No configuration `repr()` or log shows the
+password.
 ADR-0011 ([`async_atomic` and `on_commit`](adr/0011-async-atomic.md), #19) is Accepted and implemented
 (see [Transactions](#transactions)); it amends ADR-0001 Decisions 7 and 10b, ADR-0003 Decision 7
 and ADR-0007 Option D and Decisions 1 and 5.
@@ -82,9 +99,11 @@ pyproject.toml) and `tools/guards` (see [.agents/rules/architecture.md](../.agen
 | Layer | Package | Responsibility | May not |
 |---|---|---|---|
 | - | `asyncopation.errors` | public exceptions of our own (`ConcurrentQueryError`, `SyncEvaluationError`); imports nothing (an import-linter contract keeps it free of `asyncopation` layers, a subprocess import test of Django and the drivers), so `import asyncopation` stays light; re-exported at the package root | import anything |
-| 10 | `asyncopation.apps` | Django `AppConfig` (entry module: nothing imports it; `ready()` calls `connection.configure()`; [ADR-0004](adr/0004-lifecycle-and-registry.md)) | - |
-| 10 | `asyncopation.asgi` | `get_asgi_application()`: Django's ASGI entry point with our handler (entry module: nothing imports it; [ADR-0018](adr/0018-asgi-handler.md)) | - |
-| 9 | `asyncopation.testing` | `capture_queries()` / `assert_num_queries(n)` built only on the public observer API (a task-tree scope, Django 6.1 counting; [ADR-0005](adr/0005-instrumentation-hooks.md) Decision 7), recording driver (`RecordingDriver`, with `Capabilities` / `ExecResult` re-exported) | use executors, drivers or monkeypatching to capture |
+| 11 | `asyncopation.apps` | Django `AppConfig` (entry module: nothing imports it; `ready()` calls `connection.configure()`; [ADR-0004](adr/0004-lifecycle-and-registry.md)) | - |
+| 11 | `asyncopation.asgi` | `get_asgi_application()`: Django's ASGI entry point with our handler (entry module: nothing imports it; [ADR-0018](adr/0018-asgi-handler.md)) | - |
+| 10 | `asyncopation.testing` | `capture_queries()` / `assert_num_queries(n)` built only on the public observer API (a task-tree scope, Django 6.1 counting; [ADR-0005](adr/0005-instrumentation-hooks.md) Decision 7), recording driver (`RecordingDriver`, with `Capabilities` / `ExecResult` re-exported); `AsyncClient` (ADR-0026); `rolled_back()` and `RollbackTestCase` ([ADR-0025](adr/0025-test-rollback.md)): a driver in front of the real one, which holds one connection with an open transaction and turns the borrowers' transactions into savepoints | use executors, drivers or monkeypatching to capture |
+| 9 | `asyncopation.auth` | `auth.alogin()`, and `auth.backends.ModelBackend`: Django's backend, whose async methods run the same queries through `aq()` and save a new hash with `asave()` ([ADR-0026](adr/0026-authentication-and-sessions.md)). Beside `asyncopation.sessions`, neither knows the other. The package imports no model, `auth.backends` those of Django's auth app | hold a statement of its own; hash a password |
+| 9 | `asyncopation.sessions` | `sessions.db.SessionStore`: Django's database session store, whose async methods compose `aq()`, `asave()`, `adelete()` and `async_atomic` ([ADR-0026](adr/0026-authentication-and-sessions.md), #159). A project names it in `SESSION_ENGINE`; `testing` is above it, `query` below | hold a statement of its own |
 | 8 | `asyncopation.query` | public facade: `aq()`, `AsyncObjects` (`aobjects`), `AsyncRawQuerySet` (`raw()`; [ADR-0022](adr/0022-raw-queries.md)), `declare()` / `Param` (`query.declared`; ADR-0020), evaluation methods ([ADR-0006](adr/0006-public-api-attachment.md); the manager-level `aobjects`: [ADR-0009](adr/0009-async-manager-level-aobjects.md)); `query.contenttypes.aprime_content_types` (re-exported lazily by the package root, never imported by `asyncopation.query` itself) plans with `_django.contenttypes`, evaluates with `engine.evaluate.evaluate_list` and fills Django's ContentType cache ([ADR-0012](adr/0012-content-type-cache-priming.md)) | fall through to Django's `sync_to_async` methods |
 | 7 | `asyncopation.relations` | the writes of Django's related managers, `aadd()`, `aremove()`, `aclear()`, `aset()` and the many-to-many `acreate()` family (`relations.many`, `relations.reverse`; `relations.api` tells the managers apart), composed of the entry functions of `writes` and `deletion` ([ADR-0021](adr/0021-related-manager-writes.md), #129) | port what `writes` or `deletion` has |
 | 6 | `asyncopation.deletion` | async `Collector` as two sans-I/O cores, a collect core that builds an immutable deletion plan and a delete core that executes it with the engine's write requests ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22) | - |
@@ -93,9 +112,9 @@ pyproject.toml) and `tools/guards` (see [.agents/rules/architecture.md](../.agen
 | 4 | `asyncopation.engine` | `CompiledQuery`, materializer via `results_iter(results=...)`, sans-I/O runners `run_core` and `run_scopeless_core` ([ADR-0002](adr/0002-pipeline-contracts.md), [ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)); the `Evaluate` / `BatchSize` / `InScope` requests and the `prefetch_related` core (`engine.prefetch`, run by every evaluation and by the many-path of `fetch`, #17), `engine.iterate` (`aiterator()`), `engine.raw` (`raw()`, [ADR-0022](adr/0022-raw-queries.md)), `engine.declared` (a statement kept for other values; `_django.params` puts them in), `engine.deferred` (deferred attnames of several instances in one query), `engine.content_types` (the ContentType rows the generic foreign key loads read on a cold cache) and `engine.cores.get_core` (`QuerySet.get` as a scopeless core) that `fetch` uses ([ADR-0010](adr/0010-async-fetch-modes-afetch.md), #15); the write requests (`ROWCOUNT` `Execute`, `Atomic`, `MarkForRollbackOnError`, `SendSignal`, `Returning`, `Scopeless`) and the write cores of `engine.write` (raw DELETE, `delete_batch`, the minimal UPDATE, `update_batch`) that `deletion` and `writes` use ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22), with `Returning` and the INSERT ([ADR-0014](adr/0014-async-writes.md), #20) | import the public facade |
 | 3 | `asyncopation.transaction` | `async_atomic`, savepoints, awaitable `on_commit`: sans-I/O cores (`transaction.core`, ported from `Atomic`) driven by the layer's own loop (`transaction.atomic.drive`) against the pinned executor ([ADR-0011](adr/0011-async-atomic.md)); the internal `mark_for_rollback_on_error` that the engine's `MarkForRollbackOnError` request uses ([ADR-0013](adr/0013-async-collector-and-adelete.md), #22) | - |
 | 2 | `asyncopation.connection` | executors (borrowed/pinned), registry keyed by `(alias, loop)`, lifecycle, ASGI lifespan wrapper, hooks, the check on Django's connections ([ADR-0001](adr/0001-connection-ownership.md), [ADR-0004](adr/0004-lifecycle-and-registry.md), [ADR-0005](adr/0005-instrumentation-hooks.md), [ADR-0016](adr/0016-django-connection-guard.md)) | - |
-| 1 | `asyncopation.drivers` (internal, experimental) | `AsyncDriver` protocol, `Capabilities`, psycopg3 / asyncmy implementations ([ADR-0003](adr/0003-driver-contract.md)) | know about models |
-| 1 | `asyncopation.compile` | compile-only `DatabaseWrapper` (`CompileOnlyMixin` + per-backend composition: `compile.postgresql` and `compile.mysql` (MySQL / MariaDB, composed without mysqlclient), imported lazily; frozen `ServerInfo` / `PostgreSQLServerInfo` / `MySQLServerInfo`) and the synchronous `compile_scope` that swaps it into `connections[alias]` for one compile call ([ADR-0008](adr/0008-compile-only-wrapper-reachability.md)) | do I/O, contain `async def`, `await` inside a scope |
-| 0 | `asyncopation._django` | sole importer of non-public Django APIs, split per backend; `_django.transaction` re-exports only Django's `TransactionManagementError` (the one name of `django.db.transaction` guard A101 lets through); `_django.connections` is the only module allowed to touch `django.db.connections` (the `swapped` context manager only, imported by `compile/scope.py` only; guard A102); `_django.apps` is the one place that asks which apps are installed (`is_installed`; read by `connection.engines` at `configure()` for the contrib.postgres flag, ADR-0003 Decision 2, and by `_django.contenttypes` before its one gated import of `django.contrib.contenttypes.models`); `_django.contenttypes` holds the pure halves of the ContentType cache priming (`manager`, `plan_natural_keys` ported from `get_for_models` without the creation, `plan_all`, `fill` through `_add_to_cache`; ADR-0012, and the by-id / by-model lookups of the generic foreign key loads, ported from `get_for_id` / `get_for_model`, ADR-0010 Decision 7); `_django.generic` holds the pure halves of the generic foreign key fetcher (ADR-0010 Decision 7); `_django.postgresql_adapters` holds Django's adapter helpers for the psycopg driver (imported by `drivers/postgresql` only; guard A104); `_django.mysql` re-exports the Django MySQL pieces `compile/mysql.py` composes and also holds what the asyncmy driver ported from `mysql/base.py` (integrity codes, isolation levels, the server-data `SELECT` and its row mapping, version parsing, `typecast_time`), imported by `drivers/mysql`; `_django.managers` tells a QuerySet method Django copied onto a manager from one the manager defines (the shared `manager_method` code object) and reads `_default_manager` for `aobjects` (ADR-0009 Decision 6); `_django.prefetch` holds the pure halves of `prefetch_related`, the ported `get_prefetch_querysets` of every relation included (ADR-0010 Decision 6); `_django.fetch` holds the pure halves of the relation fetchers (the dispatch `resolve`, `live_peers`, each `__get__` split around `fetch()`, the `fetch_one` assignments with ADR-0010 Decision 8's re-checks, `deferred_read` / `LoadAttname`, which turn a deferred attname Django would read into a nested load); `_django.release` reads `django.__version__` for `AFTER_6_1`, which the ports ask that differ on Django's next minor (ADR-0010 Decisions 2, 5 and 9); `_django.deferred` holds the pure halves of the deferred-field fetcher (`DeferredAttribute.__get__` split around `fetch()`, `_check_parent_chain`, the `refresh_from_db(fields=[attname])` subset and the flat `in_bulk` branch, with Decision 8's re-checks) (ADR-0010 Decisions 2, 4 and 8); `_django.fetch_modes` holds `FETCH_RAISE_PEERS`, the `FetchRaise` subclass that tracks peers, `is_raising` and `attribute_name` (the attribute the `afetch()` note names) (ADR-0010 Decision 1) ([ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)) | import anything from `asyncopation` |
+| 1 | `asyncopation.drivers` (internal, experimental) | `AsyncDriver` protocol, `Capabilities`, psycopg3 / asyncmy / python-oracledb implementations, the vendor-neutral password function (`drivers/passwords.py`, ADR-0027) ([ADR-0003](adr/0003-driver-contract.md)) | know about models |
+| 1 | `asyncopation.compile` | compile-only `DatabaseWrapper` (`CompileOnlyMixin` + per-backend composition: `compile.postgresql` and `compile.mysql` (MySQL / MariaDB, composed without mysqlclient) and `compile.oracle` (Oracle, #157, [ADR-0024](adr/0024-oracle-driver.md)), imported lazily; frozen `ServerInfo` / `PostgreSQLServerInfo` / `MySQLServerInfo` / `OracleServerInfo`) and the synchronous `compile_scope` that swaps it into `connections[alias]` for one compile call ([ADR-0008](adr/0008-compile-only-wrapper-reachability.md)) | do I/O, contain `async def`, `await` inside a scope |
+| 0 | `asyncopation._django` | sole importer of non-public Django APIs, split per backend; `_django.transaction` re-exports only Django's `TransactionManagementError` (the one name of `django.db.transaction` guard A101 lets through); `_django.connections` is the only module allowed to touch `django.db.connections` (the `swapped` context manager only, imported by `compile/scope.py` only; guard A102); `_django.apps` is the one place that asks which apps are installed (`is_installed`; read by `connection.engines` at `configure()` for the contrib.postgres flag, ADR-0003 Decision 2, and by `_django.contenttypes` before its one gated import of `django.contrib.contenttypes.models`); `_django.contenttypes` holds the pure halves of the ContentType cache priming (`manager`, `plan_natural_keys` ported from `get_for_models` without the creation, `plan_all`, `fill` through `_add_to_cache`; ADR-0012, and the by-id / by-model lookups of the generic foreign key loads, ported from `get_for_id` / `get_for_model`, ADR-0010 Decision 7); `_django.generic` holds the pure halves of the generic foreign key fetcher (ADR-0010 Decision 7); `_django.postgresql_adapters` holds Django's adapter helpers for the psycopg driver (imported by `drivers/postgresql` only; guard A104); `_django.oracle` re-exports the Django Oracle pieces `compile/oracle.py` composes (they import `oracledb` through Django); `_django.mysql` re-exports the Django MySQL pieces `compile/mysql.py` composes and also holds what the asyncmy driver ported from `mysql/base.py` (integrity codes, isolation levels, the server-data `SELECT` and its row mapping, version parsing, `typecast_time`), imported by `drivers/mysql`; `_django.managers` tells a QuerySet method Django copied onto a manager from one the manager defines (the shared `manager_method` code object) and reads `_default_manager` for `aobjects` (ADR-0009 Decision 6); `_django.prefetch` holds the pure halves of `prefetch_related`, the ported `get_prefetch_querysets` of every relation included (ADR-0010 Decision 6); `_django.fetch` holds the pure halves of the relation fetchers (the dispatch `resolve`, `live_peers`, each `__get__` split around `fetch()`, the `fetch_one` assignments with ADR-0010 Decision 8's re-checks, `deferred_read` / `LoadAttname`, which turn a deferred attname Django would read into a nested load); `_django.release` reads `django.__version__` for `AFTER_6_1`, which the ports ask that differ on Django's next minor (ADR-0010 Decisions 2, 5 and 9); `_django.deferred` holds the pure halves of the deferred-field fetcher (`DeferredAttribute.__get__` split around `fetch()`, `_check_parent_chain`, the `refresh_from_db(fields=[attname])` subset and the flat `in_bulk` branch, with Decision 8's re-checks) (ADR-0010 Decisions 2, 4 and 8); `_django.fetch_modes` holds `FETCH_RAISE_PEERS`, the `FetchRaise` subclass that tracks peers, `is_raising` and `attribute_name` (the attribute the `afetch()` note names) (ADR-0010 Decision 1) ([ADR-0007](adr/0007-sans-io-ports-and-django-boundary.md)) | import anything from `asyncopation` |
 
 ## Evaluation pipeline
 
@@ -333,16 +352,17 @@ behind these decisions: [design/software-architecture.md](design/software-archit
 
 ## Invariants
 
-1. No thread hops: no `sync_to_async`, threads or executors in `src/`. There is one exception, allowed by the maintainer
-   on 2026-12-24 (ADR-0018 Decision 4): the ASGI handler sends what may block to the request's thread
-   through Django's `adapt_method_mode`, as Django's handler does. Our queries never use it. Only `_django.handler` and `_django.middleware` may use it
-   (import-linter, A106).
+1. No thread hops: no `sync_to_async`, threads or executors in `src/`. There are two exceptions, allowed by the maintainer.
+   The first, of 2026-12-24 (ADR-0018 Decision 4): the ASGI handler sends what may block to the request's thread
+   through Django's `adapt_method_mode`, as Django's handler does. Our queries never use it. Only `_django.handler` and `_django.middleware` may use it,
+   and `_django.passwords` (import-linter, A106). The second, of 2026-12-28 (ADR-0026 Decision 3): `_django.passwords` checks a password with Django's `acheck_password()`,
+   which does so in a thread, and makes an outdated hash again in the request's thread. Only `auth.backends` may import it, and no other module may name a function that hashes (A107).
 2. No Django sync connection/transaction machinery in `src/`. There are three exceptions: the
    synchronous `compile_scope` swap of `connections[alias]` in `_django.connections` (ADR-0008; no
    `await` inside), the read-only `configured_databases()` in the same module (ADR-0008 D6, #5a),
    and the re-export of Django's `TransactionManagementError` in `_django/transaction.py`
    (ADR-0007 D5, #5b).
-3. Only `drivers/` imports psycopg / asyncmy.
+3. Only `drivers/` imports psycopg / asyncmy / oracledb.
 4. `compile/` never performs I/O; server info is injected by `connection/`. The compile-only wrapper is
    visible through `connections[alias]` only inside a synchronous `compile_scope` (ADR-0008).
 5. Every non-public Django import is recorded in [django-api-ledger.toml](django-api-ledger.toml)
@@ -351,7 +371,7 @@ behind these decisions: [design/software-architecture.md](design/software-archit
    `[[attribute]]` entry protected by the same drift test. A third-party package whose runtime
    behaviour we rely on without importing it (asgiref `Local`, ADR-0008) is a `[[dependency]]`
    row: the drift test requires the installed version to equal its `verified_against`.
-6. Results are identical to the sync ORM on PostgreSQL, MySQL and MariaDB (differential tests).
+6. Results are identical to the sync ORM on PostgreSQL, MySQL, MariaDB and Oracle (differential tests; what is different on Oracle: ADR-0024 Decision 10).
 
 ## Drivers
 
@@ -359,7 +379,8 @@ behind these decisions: [design/software-architecture.md](design/software-archit
 types; `drivers/errors.py` ports Django's `DatabaseErrorWrapper` mapping
 (its functions drop every reference to the error they raise, so a dropped error frees the caller's
 frames at once: ADR-0003 Decision 4). A driver connection
-behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contract.md)):
+behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contract.md)). `discard()` closes one, also
+under a statement of another task; only `rolled_back()` needs it:
 
 - **PostgreSQL** (`drivers/postgresql`): `psycopg_pool.AsyncConnectionPool` created `open=False` and
   opened in `open()`; every physical connection gets Django's adapters template (via
@@ -393,6 +414,27 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   also enable *its* sync pool for that alias (`CONN_MAX_AGE` must then stay 0, otherwise Django
   raises `ImproperlyConfigured`). With `CONN_HEALTH_CHECKS` true the driver passes
   `psycopg_pool`'s `check_connection` (one extra round trip per borrow, as in Django's pool).
+- **Password functions (all drivers).** `DATABASES[alias]["ASYNCOPATION"]["password"]` holds an async
+  function (`async def` or an object whose `__call__` is one) called with the alias for every connection
+  a driver tries to open: the probe, pool members and `kill_on_cancel` on MySQL/MariaDB. A synchronous
+  function (including one marked with `inspect.markcoroutinefunction`) and a dotted path are refused at
+  configuration. `drivers/passwords.py` wraps each call in `asyncio.timeout` with the borrow timeout,
+  requires a `str` result that fits in `latin1` on MySQL/MariaDB, and carries an exception in the private
+  `PasswordCallError` so a driver library cannot translate it (`asyncmy` turns `OSError` into
+  `OperationalError(2003)`, for example); each driver raises the function's own error object, which
+  `is_disconnect()` recognises as no lost connection. On PostgreSQL the pool worker calls the function;
+  the last error is kept without frames as the cause of the `PoolTimeout` a timed-out borrow maps to
+  `OperationalError`, and is cleared by the next success, `close()`, and a failed or cancelled startup
+  (which forgets before cleanup, closes despite cancellation, and captures the active call's timeout as the
+  cause of a startup timeout before closing). Each opened pool has a `PasswordFunction` of its own; closing the pool stops it, which ends
+  the calls under way, so no worker of psycopg_pool logs in after it and the pool of asyncmy can close. A cancellation or deadline that the function catches still counts. A MySQL/MariaDB pool is created empty and warmed up with the
+  pool handle in hand, so a failing or cancelled warm-up closes already-opened sessions, also when cancellation
+  arrives during its shielded cleanup (waits up to 5 s, then cancels the drain and awaits its cancellation before closing what remains abruptly); a hanging later warm-up is
+  `OperationalError` with the named cause. The function wins over `PASSWORD` and over a password in `OPTIONS`;
+  `OPTIONS["password_creator"]` (MySQL/MariaDB) and `OPTIONS["access_token"]` or a credential-bearing
+  `NAME` connect string and a URL of another scheme than `tcp`/`tcps` (Oracle) are refused beside it. Configurations hide the password from `repr()`,
+  a login that fails gives up the local variables of the library's frames, which Django's HTML error report would show,
+  and no log carries it; `LifespanApp` reports a password failure by class name only.
 - **MySQL / MariaDB** (`drivers/mysql`, asyncmy; one ENGINE, `django.db.backends.mysql`, for
   both): `settings` ports Django's `get_connection_params` (`charset=utf8mb4`,
   `CLIENT.FOUND_ROWS`, isolation level default `read committed`, `OPTIONS` validated against
@@ -460,6 +502,13 @@ behaves like Django's sync backend connection ([ADR-0003](adr/0003-driver-contra
   (ADR-0001 Decision 8). `open()` also runs Django's `mysql_server_data` `SELECT` once on its
   first direct connection and exposes the frozen `MySQLServerData` through the optional
   `SupportsServerData` protocol (ADR-0003 Decision 2).
+- **Oracle** (`drivers/oracle`, python-oracledb in Thin mode, [ADR-0024](adr/0024-oracle-driver.md); the integration
+  and the E2E tests run on Oracle 23 for every pull request and on 21 every night, #157). `_django/oracle_params.py` holds Django's own cursor class, which prepares statements and parameters and sends nothing;
+  `cursor.py` puts it around a cursor of an `AsyncConnection` and fetches LOB columns with their rows, as text and bytes. `session.py` is one
+  physical connection and its cancel rule: each call runs in a task of its own, a cancel gets 0.5 s, then the connection is closed. `pool.py` is a
+  small pool, because python-oracledb's cannot drop a connection at once. A transaction is autocommit switched off, which sends nothing.
+  `RETURNING ... INTO` comes back through variables among the parameters and is given as rows. Reading the configuration refuses Thick mode,
+  another minor version of python-oracledb and `OPTIONS["use_returning_into"] = False`, so `setup()` skips such an alias; `open()` checks the first two again. Each new connection resolves the host name with a blocking call of python-oracledb.
 - **Open fails fast.** `open()` first connects once directly, so bad credentials or a failing
   `assume_role` raise the same Django exception as the sync backend and leave no pool behind;
   only then is the pool opened (the pool object is built earlier, without I/O, only to validate
@@ -684,7 +733,7 @@ Configure in `AppConfig.ready()` (`asyncopation.apps.AsyncopationConfig`, an ent
 every layer; no I/O) -> open drivers per `(alias, loop)` in the ASGI lifespan
 (`asyncopation.connection.asgi.LifespanApp(app)`, which consumes the `lifespan` scope; an app with
 its own lifespan calls `setup()` / `close()` itself) -> probe server info once per alias (open -> probe:
-PostgreSQL reads `driver.capabilities`, MySQL/MariaDB read `driver.server_data` instead, which the
+PostgreSQL reads `driver.capabilities`, MySQL/MariaDB and Oracle read `driver.server_data` instead, which the
 driver's `open()` queried once; no probe runs a query) ->
 close on shutdown, with a lock-guarded lazy fallback:
 [ADR-0004](adr/0004-lifecycle-and-registry.md).
@@ -693,12 +742,17 @@ Implementation (`asyncopation.connection`): `configure()` reads Django's *config
 through `_django.connections.configured_databases()` (a structure copy: dicts and lists copied, leaves shared; Django fills the defaults in
 place) and may be called again until a driver is open or opening (the test runner renames `NAME` after
 `ready()`); `engines` maps an ENGINE to its driver factory / probe / injection and imports psycopg
-lazily, so `import asyncopation` imports no driver; `registry` holds drivers by `(alias, loop)`,
+lazily, so `import asyncopation` imports no driver; `engines.resolve_engine` resolves
+`ASYNCOPATION["engine"]` to the canonical engine (refusing an unknown or contradicting value and every
+`django.contrib.gis.db.backends.*` engine, recorded as that alias's error rather than failing
+`configure()`), and `AliasConfig.engine_name` keeps that canonical key for the factory, wrapper and
+rollback traits; `registry` holds drivers by `(alias, loop)`,
 server info by alias, read-only `PoolStats` and the in-flight statement counter (used by the
 executors, `connection.executor`); `lifecycle.ensure_driver(alias)` is the single open path (build -> `open()` ->
 probe -> inject, under a per-`(alias, loop)` lock) shared by `setup()` and the lazy fallback;
 `close(timeout)` refuses new opens, waits for in-flight statements, open pin blocks and streams, closes the current loop's
-drivers and keeps the server info; an open fails closed when `DATABASES` changed after `configure()`
+drivers and keeps the server info; for a test, `asyncopation.testing.rolled_back()` exchanges the driver of an entry for its own (`registry.put_in_front()` /
+`take_away()`, ADR-0025): `close()` keeps such an entry, and until it is left `ensure_driver` refuses the other configured aliases and other loops, also those that were waiting for a pool to open; an open fails closed when `DATABASES` changed after `configure()`
 (the test runner's rename: call `asyncopation.configure()` again); whether
 `django.contrib.postgres` is installed is also fixed at `configure()` (a later `INSTALLED_APPS`
 change needs `asyncopation.configure()` again, ADR-0003 Decision 2); `setup()` opens only aliases with
@@ -711,10 +765,11 @@ log. MySQL and MariaDB share the ENGINE `django.db.backends.mysql`; pool options
 | Path | Purpose |
 |---|---|
 | `harness/settings.py` | Django settings for tests, e2e and benchmarks (`ASYNCOPATION_DB`; `ASYNCOPATION_DB_PROXY` puts PgBouncer in front of PostgreSQL or ProxySQL in front of MySQL / MariaDB, #89) |
-| `harness/catalog/` | test models: every relation kind (including a self-referential FK, `Category`, multi-table inheritance, `Place` -> `Restaurant`, a non-null FK without a database constraint whose seeded keys may dangle, `Review.book`, and a one-to-one to a non-pk unique field, `Passport.author` with `to_field="email"`), a composite-pk model (`BookEdition`) + `FieldZoo` for type conversion; the on_delete coverage models of migration `0006_ondelete_coverage` (#22: `Hub` / `Spoke` / `Rim`, `Guard` PROTECT, `Fallback` SET_NULL / SET_DEFAULT / `SET(value)`, `Loose` DO_NOTHING, the `Artist` / `Album` / `Song` RESTRICT diamond, `GuardNote` / `SongNote` (CASCADE notes on a guard and a song, so Django defers the objects of a `ProtectedError` / `RestrictedError`), `Venue` / `Market` / `Kiosk` (an MTI child reached by CASCADE), `DbHub` / `DbChild` / `DbGrandchild` / `DbNullable` for DB_CASCADE / DB_SET_NULL) |
+| `harness/catalog/` | test models: every relation kind (including a self-referential FK, `Category`, multi-table inheritance, `Place` -> `Restaurant`, a non-null FK without a database constraint whose seeded keys may dangle, `Review.book`, and a one-to-one to a non-pk unique field, `Passport.author` with `to_field="email"`), a composite-pk model (`BookEdition`) + `FieldZoo` for type conversion; `fields.py`: the JSON and text fields that Oracle can compare; the on_delete coverage models of migration `0006_ondelete_coverage` (#22: `Hub` / `Spoke` / `Rim`, `Guard` PROTECT, `Fallback` SET_NULL / SET_DEFAULT / `SET(value)`, `Loose` DO_NOTHING, the `Artist` / `Album` / `Song` RESTRICT diamond, `GuardNote` / `SongNote` (CASCADE notes on a guard and a song, so Django defers the objects of a `ProtectedError` / `RestrictedError`), `Venue` / `Market` / `Kiosk` (an MTI child reached by CASCADE), `DbHub` / `DbChild` / `DbGrandchild` / `DbNullable` for DB_CASCADE / DB_SET_NULL) |
 | `harness/pgcatalog/` | PostgreSQL-only models (`HStoreField`, `citext`; `DbDefaultChild`, DB_SET_DEFAULT, migration `0002`, #22), installed with `django.contrib.postgres` only when `ASYNCOPATION_DB=postgresql` |
 | `harness/seed.py` | deterministic dataset |
-| `harness/site/` | Django site with `/sync`, `/core`, `/aopt` variants per scenario; the ASGI app is wrapped in `LifespanApp` on every backend, `GET /diag/pool` shows the registry, and `ASYNCOPATION_APP_NAME` tags the server's database sessions (e2e lifecycle tests count them: an `application_name` in `pg_stat_activity` on PostgreSQL, the processlist sessions of a per-server user, `ASYNCOPATION_DB_USER`, on MySQL/MariaDB) |
+| `harness/oracle_listener.py` | tells Oracle's listener how many sessions there are, for the tests and `bench.run` |
+| `harness/site/` | Django site with `/sync`, `/core`, `/aopt` variants per scenario; the ASGI app is wrapped in `LifespanApp` on every backend, `GET /diag/pool` shows the registry, and `ASYNCOPATION_APP_NAME` tags the server's database sessions (e2e lifecycle tests count them: an `application_name` in `pg_stat_activity` on PostgreSQL, the name of the program in `v$session` on Oracle, the processlist sessions of a per-server user, `ASYNCOPATION_DB_USER`, on MySQL/MariaDB) |
 | `examples/api_frameworks/`, `tests/support/api_frameworks/` | the API of `docs/guide/api-frameworks.md` with four frameworks and the adapters for them, served by `tests/e2e/test_api_frameworks.py` and `test_django_bolt.py` from its own database |
 | `tests/support/` | differential runner, snapshots, Hypothesis strategies |
 | `docker/pgbouncer/`, `docker/proxysql/`, `tests/support/proxy.py`, `tests/support/proxysql.py`, `tests/integration/proxy/` | connection-proxy measurements (PgBouncer session / transaction mode, `make test-proxy`; ProxySQL, `make test-proxysql`), recorded in `docs/proxy-measurements.md` |

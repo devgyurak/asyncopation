@@ -6,12 +6,16 @@
   `async_atomic` block before 0.1.0, warn about reads, offer an explicit way out; acceptance of this text was given by the maintainer on 2026-12-25
 - Architect review: APPROVE WITH CHANGES (2026-12-24); the changes are in this text and in the code
 - Amended: 2026-12-25 (#129, PR #134) - Consequences (many-to-many writes exist); decided by [ADR-0021](0021-related-manager-writes.md), whose architect review covers it; approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0021, 2026-12-25, required changes applied)
+- Amended: 2026-12-27 (#157, PR #166) - Decision 4 (`ALTER SESSION` passes, as `SET` does) and Validation; approved by: maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #166); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
 - Clarifies: [ADR-0013](0013-async-collector-and-adelete.md) Decision 10 and
   [ADR-0014](0014-async-writes.md) Decision 4 (what a synchronous receiver does on Django's connection inside a
   transaction of ours is refused or warned about now, no longer only documented),
   [ADR-0001](0001-connection-ownership.md) Decision 9 (which calls this a documented limitation) and
   [ADR-0008](0008-compile-only-wrapper-reachability.md) Decision 6 (what "any other use of a sync connection" means, see
   Decision 1). The marks in those ADRs were added when this one was accepted (2026-12-25).
+- Amended: 2026-12-27 (#158, PR #168) - Decision 3 (an open `rolled_back()` and a class of `RollbackTestCase` count like an open block); decided by [ADR-0025](0025-test-rollback.md) Decision 8, whose architect review covers it; approved by: maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #168); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0025, 2026-12-27, required changes applied)
+- Amended: 2026-12-28 (#159, PR #171, PR #173) - Consequences (a session of our own store and our `alogin()` are part of the block); decided by [ADR-0026](0026-authentication-and-sessions.md) Decision 6; approved by: maintainer (@devgyurak), 2026-12-28 (approval of ADR-0026 in the session that wrote PR #171); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0026, 2026-12-28, required changes applied)
+- Amended: 2026-12-28 (#159, PR #171) - Decision 4 (in a test that rolls back, a session that synchronous code loads or deletes is refused, not only warned about); decided by [ADR-0026](0026-authentication-and-sessions.md) Decision 4; approved by: maintainer (@devgyurak), 2026-12-29 (confirmed in the session that wrote PR #171); architect verdict: APPROVE WITH CHANGES (2026-12-28, required changes applied)
 
 ## Context
 `async_atomic` pins a connection of our pool. Django's own `obj.asave()`, `obj.adelete()`, `objects.acreate()`,
@@ -81,6 +85,8 @@ Option B.
    theirs outside, ADR-0014 Decision 4.) What a receiver writes there would survive the rollback in the same way. Only
    warning in these cases was considered and not chosen: it can be relaxed later, not tightened. The message names the
    methods, for who opened no block.
+   *Amended 2026-12-27 (#158, PR #168): in tests, an alias that `rolled_back()` holds, and those of a `RollbackTestCase` class from `setUpClass()` to its
+   end, count as if a block were open: for the whole process, not only in the Context (ADR-0025 Decision 8).*
 4. **What the statement does decides** (`connection.statements.statement_kind`, by keywords, with literals, quoted names and
    comments taken out; of several statements in one string the strictest):
    - a write, a row lock (`FOR UPDATE`, `FOR SHARE`, `LOCK IN SHARE MODE`), DDL and whatever is not recognised raise
@@ -89,8 +95,11 @@ Option B.
    - a read of a table warns with `asyncopation.TransactionEscapeWarning`, a `RuntimeWarning` of its own so that a project can
      turn just this one into an error, and runs. It can become an error later. The warning names the table, not the
      statement, so that the interpreter's once-per-text memory stays small. Reads of no table and of the server's
-     catalogs, which Django sends when it connects, are silent;
+     catalogs, which Django sends when it connects, are silent. *Amended 2026-12-28 (#159, PR #171): in a test that rolls back,
+     a session of `asyncopation.sessions.db` that synchronous code loads or deletes raises `TransactionEscapeError` before the read (ADR-0026 Decision 4)*;
    - transaction control and `SET` pass: they accompany a statement that is judged itself.
+     *Amended 2026-12-27 (#157, PR #166): so does `ALTER SESSION`, with which Oracle changes the settings of a session, as `SET` does on the
+     other databases. It changes no data and does not commit. `ALTER SYSTEM` and every other `ALTER` still raise.*
 5. **`asyncopation.allow_django_connection()`** is the way out, a synchronous context manager for async and synchronous
    code: an audit row that must survive a rollback, `alogin()`, a receiver that means it. For a receiver of a package that
    cannot be edited it goes around the call that sends the signal: `with allow_django_connection(): await adelete(obj)`. It
@@ -102,6 +111,7 @@ Option B.
 ## Consequences
 - The mistake is an error at the line that makes it, in the first test that runs it.
 - `alogin()`, `request.session.asave()` and the database cache inside a block need `allow_django_connection()`.
+  *Amended 2026-12-28 (#159, PR #171, PR #173): not `request.session.asave()` of `asyncopation.sessions.db`, which is part of the block, and not `asyncopation.auth.alogin()` ([ADR-0026](0026-authentication-and-sessions.md)).*
 - **Some raise only at times**, so a test can pass and production raise: `request.auser()` writes when the session was
   signed with a fallback secret key or no longer verifies, a read of the database cache deletes expired entries,
   `ContentType.objects.get_for_model()` inserts a missing row.
@@ -129,7 +139,7 @@ Option B.
 - `tests/unit/connection/test_django_guard.py`: the reader's table of statements, the open and the ended block, a closed
   loop, another alias, the way out with overlapping uses, a write-back and a task that outlives it, the position in the
   list, one entry after a reconnect, a copied connection, the warning as an error through `sync_to_async`.
-- `tests/integration/transaction/test_django_methods.py` on PostgreSQL, MySQL and MariaDB: Django's writes and many-to-many
+- `tests/integration/transaction/test_django_methods.py` on PostgreSQL, MySQL and MariaDB (*#157, PR #166:* and on Oracle, without `aexplain()`): Django's writes and many-to-many
   writes raise and leave no row; a row lock raises instead of waiting; a read and `aexplain(analyze=True)` warn; a writing
   receiver of `adelete()`, `aget_or_create()` and `aupdate_or_create()` raises, one of a multi-table `asave()` runs; what is
   allowed survives the rollback.

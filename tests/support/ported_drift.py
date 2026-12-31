@@ -66,6 +66,7 @@ _RELATED = "db/models/fields/related.py"
 _QUERY_UTILS = "db/models/query_utils.py"
 _GENERIC = "contrib/contenttypes/fields.py"
 _CONTENT_TYPES = "contrib/contenttypes/models.py"
+_ORACLE = "db/backends/oracle/base.py"
 # Python 3.13 leaves empty lists and `None` fields out of `ast.dump` unless asked.
 _DUMP_OPTIONS: dict[str, bool] = {"show_empty": True} if sys.version_info >= (3, 13) else {}
 
@@ -85,6 +86,19 @@ MOVED: dict[tuple[str, str], tuple[str, str]] = {
 # (path below the django package, qualified name) -> the reviewed digests of its AST, the ledger's
 # `verified_against` version first.
 PORTED: Pins = {
+    # The Oracle driver (ADR-0024, `_django/oracle_params.py`, `drivers/oracle/`).
+    (_ORACLE, "FormatStylePlaceholderCursor.execute"): ("32d9b079c9663ba1",),
+    (_ORACLE, "FormatStylePlaceholderCursor.executemany"): ("ee09b7dfb794e2ce",),
+    (_ORACLE, "DatabaseWrapper.init_connection_state"): ("6b42fb3219e31d26",),
+    (_ORACLE, "DatabaseWrapper.get_connection_params"): ("8e801e80241918c3",),
+    (_ORACLE, "DatabaseWrapper.get_new_connection"): ("e8378a41b0fba4a1",),
+    (_ORACLE, "DatabaseWrapper._savepoint_commit"): ("1cd7f8a066be491b",),
+    (_ORACLE, "wrap_oracle_errors"): ("79cc9cbb9df52a18",),
+    ("db/backends/oracle/operations.py", "DatabaseOperations.fetch_returned_rows"): (
+        "334fc67a16f909bb",
+    ),
+    ("db/backends/oracle/operations.py", "DatabaseOperations.quote_name"): ("523873211306a5e7",),
+    ("db/backends/base/base.py", "BaseDatabaseWrapper.check_settings"): ("973e7318d7ed532a",),
     ("db/models/query.py", "prefetch_related_objects"): ("56fa6d54d7b718b8",),
     ("db/models/query.py", "prefetch_one_level"): ("4636afedc5bd1d80",),
     # `KeyIn` writes the SQL of a one-column key itself (#117, `_django/lookups.py`).
@@ -98,6 +112,28 @@ PORTED: Pins = {
     ("core/handlers/asgi.py", "ASGIHandler.handle"): ("7176e53b491e48c7",),
     ("http/response.py", "HttpResponseBase.close"): ("374aba0edd3dcfc7",),
     ("utils/deprecation.py", "MiddlewareMixin.__acall__"): ("186e808d973874ba",),
+    # The session engine and its middleware (ADR-0026, `sessions/db.py`, `_django/middleware.py`).
+    ("contrib/sessions/backends/db.py", "SessionStore._aget_session_from_db"): (
+        "ac4159b75d727a83",
+    ),
+    ("contrib/sessions/backends/db.py", "SessionStore.aexists"): ("fe41dfaa4e83999c",),
+    ("contrib/sessions/backends/db.py", "SessionStore.asave"): ("68e9ce5e04d3933c",),
+    ("contrib/sessions/backends/db.py", "SessionStore.adelete"): ("f2ae9a5ba1024dba",),
+    ("contrib/sessions/backends/db.py", "SessionStore.aclear_expired"): ("c114b265882eab25",),
+    ("contrib/sessions/middleware.py", "SessionMiddleware.process_response"): ("c0e04d2ef912bad2",),
+    # The authentication backend (ADR-0026, `auth/backends.py`, `_django/passwords.py`, `_django/user_model.py`).
+    ("contrib/auth/backends.py", "ModelBackend.aauthenticate"): ("034797b9a8845517",),
+    ("contrib/auth/backends.py", "ModelBackend._aget_permissions"): (
+        "68e0d87a49b5ebe3",
+        # Django main, reviewed 2026-12-29 (main at 5f877541b405): closes the iterator of its `async for` (9e06baf); ours
+        # is an `alist()`, which leaves none.
+        "5d399b16bab751bc",
+    ),
+    ("contrib/auth/backends.py", "ModelBackend.aget_user"): ("1e97ed2334b399e1",),
+    ("contrib/auth/base_user.py", "AbstractBaseUser.acheck_password"): ("13c931eb5539582e",),
+    ("contrib/auth/checks.py", "check_user_model"): ("5ec4cb28324471eb",),
+    # The logins of the test client (ADR-0026, `_django/client.py`).
+    ("test/client.py", "ClientMixin._alogin"): ("a9b1b33c6fe971c1",),
     # The ports named by the `_django/query.py` header: `aget` / a querying `afirst` (#6) and the
     # `populate` of the populators of a model that overrides from_db(), which keeps a None out of
     # the peers list (#15, PR #85, ADR-0006 Decision 4).
@@ -393,6 +429,16 @@ def is_the_selected_release(key: tuple[str, str]) -> bool:
 
 # Called as they are, with no I/O on the paths `_django/prefetch.py` accepts.
 REUSED: Pins = {
+    # The Oracle driver's parameters and values (ADR-0024 Decision 4): nothing in them may send.
+    (_ORACLE, "FormatStylePlaceholderCursor"): ("7bf3848dd6e95e34",),
+    (_ORACLE, "OracleParam"): ("8efeef6af85e4234",),
+    ("db/backends/oracle/utils.py", "BoundVar"): ("29f2a9cd85a0d686",),
+    ("db/backends/oracle/utils.py", "dsn"): ("3fb353def9f62207",),
+    ("db/backends/utils.py", "truncate_name"): ("cf380b9dbaa3480f",),
+    # Which lists Django splits, and when it writes none: `KeyIn` splits the others (ADR-0024 Decision 11).
+    ("db/models/lookups.py", "In.as_sql"): ("f5c059e405b0fa81",),
+    ("db/models/lookups.py", "In.split_parameter_list_as_sql"): ("7eb9e09104fcf60a",),
+    ("db/models/fields/tuple_lookups.py", "TupleLookupMixin.as_sql"): ("7a66015ac5afacb2",),
     # The order of the columns of a row, which `values()` and the many-to-many prefetch rely on.
     ("db/models/sql/compiler.py", "SQLCompiler.get_select"): (
         "c238c105cb9bee8c",
@@ -466,6 +512,57 @@ REUSED: Pins = {
     ),
     ("contrib/messages/storage/fallback.py", "FallbackStorage.__init__"): ("c279e733d2ece194",),
     ("contrib/messages/storage/session.py", "SessionStorage.__init__"): ("b6dac869161029e4",),
+    # What our session store inherits (ADR-0026): async methods over the ones it replaces, and its codec.
+    ("contrib/sessions/backends/db.py", "SessionStore.aload"): ("73cb65b54f1179f5",),
+    ("contrib/sessions/backends/db.py", "SessionStore.acreate"): ("fcbb832a250223b1",),
+    ("contrib/sessions/backends/db.py", "SessionStore.acreate_model_instance"): (
+        "b07d5acdc3f7e0d2",
+    ),
+    ("contrib/sessions/backends/db.py", "SessionStore.get_model_class"): ("855ecb6fae9eb58a",),
+    ("contrib/sessions/backends/base.py", "SessionBase._aget_new_session_key"): (
+        "e74ee367207f96f5",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase._aget_or_create_session_key"): (
+        "28ae5850695aef1f",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase._aget_session"): ("5623df3689691fe0",),
+    ("contrib/sessions/backends/base.py", "SessionBase._set_session_key"): ("66efdbe99f719d1f",),
+    ("contrib/sessions/backends/base.py", "SessionBase._validate_session_key"): (
+        "14c2b4efa3080cc4",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase.aget_expiry_age"): ("5ca7c042613a3907",),
+    ("contrib/sessions/backends/base.py", "SessionBase.aget_expiry_date"): ("c344096c30659b55",),
+    ("contrib/sessions/backends/base.py", "SessionBase.aset_expiry"): ("416b7829052ba278",),
+    ("contrib/sessions/backends/base.py", "SessionBase.aget_expire_at_browser_close"): (
+        "5da84ed50859f17d",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase.aflush"): ("47cd2f23663c0ced",),
+    ("contrib/sessions/backends/base.py", "SessionBase.acycle_key"): ("a071bc612dbe8808",),
+    ("contrib/sessions/backends/base.py", "SessionBase.encode"): ("56e030fd95ad6e7e",),
+    ("contrib/sessions/backends/base.py", "SessionBase.decode"): ("e1e69fff468a6572",),
+    # What calls our authentication backend, and what it inherits (ADR-0026).
+    ("contrib/auth/__init__.py", "aauthenticate"): ("6be88f6ad7c027aa",),
+    ("contrib/auth/__init__.py", "alogin"): ("9f59f6869eff041f",),
+    ("contrib/auth/__init__.py", "aget_user"): ("2a9a70c1a59feb82",),
+    ("contrib/auth/__init__.py", "acheck_password_with_timing_attack_mitigation"): (
+        "0ef73efd43dec6b6",
+    ),
+    ("contrib/auth/backends.py", "ModelBackend.aget_user_permissions"): ("a9e6ff43920e2fd6",),
+    ("contrib/auth/backends.py", "ModelBackend.aget_group_permissions"): ("36834d96752932bc",),
+    ("contrib/auth/backends.py", "ModelBackend.ahas_perm"): ("d4171ed47910f1f6",),
+    ("contrib/auth/backends.py", "ModelBackend.ahas_module_perms"): ("adfef219644a7a5b",),
+    ("contrib/auth/backends.py", "ModelBackend._get_user_permissions"): ("da53a208440e6925",),
+    ("contrib/auth/backends.py", "ModelBackend._get_group_permissions"): ("561fd68e0101f4e2",),
+    ("contrib/auth/backends.py", "BaseBackend.aget_all_permissions"): ("ac6062596eec6cd9",),
+    ("contrib/auth/backends.py", "BaseBackend.ahas_perm"): ("f707165c0d5a87ae",),
+    ("contrib/auth/hashers.py", "acheck_password"): ("7c2b74d403654c4c",),
+    ("contrib/auth/models.py", "update_last_login"): ("b0f51f0755ebd0b5",),
+    # Connects the receiver whose place ours takes.
+    ("contrib/auth/apps.py", "AuthConfig.ready"): ("12a3053f16311bf2",),
+    ("contrib/auth/base_user.py", "BaseUserManager.aget_by_natural_key"): ("1180cf40fb0b46ff",),
+    ("test/client.py", "ClientMixin._alogin"): ("a9b1b33c6fe971c1",),
+    ("test/client.py", "ClientMixin.alogin"): ("cb8baa33b569ed44",),
+    ("test/client.py", "ClientMixin.aforce_login"): ("a2774efd8343d5eb",),
     # What the handler leaves to Django: loading the middlewares, and the thread of the request.
     ("core/handlers/base.py", "BaseHandler.load_middleware"): ("5bd3dcfc4e050707",),
     ("core/handlers/base.py", "BaseHandler.adapt_method_mode"): ("9078530bbc693758",),
@@ -575,6 +672,75 @@ REUSED: Pins = {
     # no part of the filter's structure depends on the value of these lookups but None.
     ("db/models/sql/query.py", "Query.build_lookup"): ("2b196c53056d44ec",),
     ("db/models/sql/query.py", "Query.resolve_lookup_value"): ("4ca508fd14a48a06",),
+    # Where a declared query may write `IS NULL` for an empty string on Oracle (#157, ADR-0020 Decision 4): how
+    # `filter()` treats the two in a negated filter and in the joins. Not ported: another rule here could turn an
+    # accepted query into wrong rows.
+    ("db/models/sql/query.py", "Query.build_filter"): (
+        "1c7a118e45ebe820",
+        # Django main, reviewed 2026-12-27 (main at bb4be85f88aa): `in` and a negated `isnull` have branches of their
+        # own; `exact` and `isnull=True` do the same, negated or not, and so does `in` without None.
+        "ca1894c556fb7dd8",
+    ),
+    # Where it puts the condition it adds, and which joins it starts with.
+    ("db/models/sql/query.py", "Query.add_q"): ("a55df4374aeb455c",),
+    ("db/models/sql/query.py", "Query._add_q"): ("11d1ba24d2e6ebb7",),
+    ("db/models/sql/query.py", "Query.join"): ("dea1118f5cadda3e",),
+    ("db/models/sql/query.py", "Query.setup_joins"): ("165a65cd4fbb901e",),
+    ("utils/tree.py", "Node.add"): ("ffb33b54bcead6a6",),
+    # The other conditions of such a query, which are false for a missing row (`params._PLAIN`).
+    ("db/models/lookups.py", "In"): (
+        "dd7da63aba08f7a7",
+        # Django main, reviewed 2026-12-27: None in the list also means `IS NULL`; such a list is refused.
+        "55943b592977d4b7",
+        # Django main, reviewed 2026-12-31 (main at 448beca884b5): the same for a list with unhashable items, whose None
+        # was dropped without `rhs_contains_none` before; such a list is refused through the flag now, too.
+        "f2d77a02a6ec6233",
+    ),
+    ("db/models/lookups.py", "IsNull"): ("e9180bfcdcd90af8",),
+    ("db/models/lookups.py", "IExact"): ("9327488950d4f12c",),
+    ("db/models/lookups.py", "PatternLookup"): ("699428c659b51ae8",),
+    ("db/models/lookups.py", "Range"): ("bd0d9bf1d1058b69",),
+    ("db/models/lookups.py", "Regex"): ("07977201f528d31e",),
+    ("db/models/lookups.py", "IRegex"): ("7b798abf51673ea1",),
+    # What tells a lookup that was built by hand: a filter with a keyword does not resolve its own. `Param` notes there
+    # what the query has when `resolve_lookup_value()` resolves it, before the comparison is built.
+    ("db/models/expressions.py", "BaseExpression.resolve_expression"): ("bbc8a6689e5b9ac5",),
+    # A condition in an expression chooses its own joins, not those of the filters.
+    ("db/models/query_utils.py", "Q.resolve_expression"): ("625da59c57afff3c",),
+    # What `qs1 & qs2` keeps of `qs2`: its filters and joins, not its annotations.
+    ("db/models/sql/query.py", "Query.combine"): (
+        "057079d477098784",
+        # Django main, reviewed 2026-12-27: only `extra()` is gone.
+        "e6c5ba3d7300ce20",
+    ),
+    # The note of `Param`: only these two give a filter a name that is no column, and a QuerySet that becomes an inner query
+    # keeps its own filters, with their notes.
+    ("db/models/sql/query.py", "Query.solve_lookup_type"): ("c44da47ceee3a4db",),
+    ("db/models/sql/query.py", "Query.resolve_expression"): ("c799622a54f34a5a",),
+    ("db/models/sql/where.py", "WhereNode._resolve_node"): ("e03e2280d5dd9a6b",),
+    # The joins that are made while the query is compiled.
+    ("db/models/sql/compiler.py", "SQLCompiler.get_related_selections"): ("3a85b8cb3ef5f42c",),
+    ("db/models/sql/compiler.py", "SQLCompiler.find_ordering_name"): (
+        "7f1237708da7f6d2",
+        # Django main, reviewed 2026-12-27: another way to split the name.
+        "b36a228ddb3eba47",
+    ),
+    ("db/models/sql/compiler.py", "SQLCompiler._setup_joins"): ("ca082f1fa97c4e92",),
+    ("db/models/sql/compiler.py", "SQLCompiler.get_order_by"): ("a1a277b6d2e90b3f",),
+    ("db/models/fields/related_lookups.py", "RelatedIn"): (
+        "748ac82c8e1d3904",
+        # Django main, reviewed 2026-12-27: prepares its list once.
+        "99295948e8b2b997",
+    ),
+    ("db/models/sql/query.py", "Query.trim_joins"): ("d0c16b0c85ea23eb",),
+    ("db/models/sql/query.py", "Query.promote_joins"): ("44ee371d97181eaf",),
+    ("db/models/sql/query.py", "Query.demote_joins"): ("db85137514197a5e",),
+    ("db/models/sql/query.py", "Query.is_nullable"): ("efe443c5d5add082",),
+    ("db/models/sql/query.py", "JoinPromoter"): (
+        "98f4eb858e18ec59",
+        # Django main, reviewed 2026-12-27: only the joins of an XOR differ, which may be outer in more cases.
+        "d34a5577f83ca410",
+    ),
     ("db/models/sql/where.py", "WhereNode.as_sql"): ("9aabf33902709ddb",),
     ("db/models/expressions.py", "BaseExpression.select_format"): ("cc19d1a0a7ea857e",),
     ("db/models/expressions.py", "Value.as_sql"): ("98873d888ab6ba0f",),
@@ -722,6 +888,21 @@ REUSED: Pins = {
 # Private helpers a `REUSED` function calls: covered by that function's ledger entry (they are
 # neither imported nor accessed as attributes, so they have none of their own).
 CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
+    (_ORACLE, "OracleParam"): (_ORACLE, "FormatStylePlaceholderCursor"),
+    # `KeyIn` calls them as the `as_sql` of its base class.
+    ("db/models/lookups.py", "In.as_sql"): ("db/models/fields/tuple_lookups.py", "TupleIn"),
+    ("db/models/lookups.py", "In.split_parameter_list_as_sql"): (
+        "db/models/fields/tuple_lookups.py",
+        "TupleIn",
+    ),
+    ("db/models/fields/tuple_lookups.py", "TupleLookupMixin.as_sql"): (
+        "db/models/fields/tuple_lookups.py",
+        "TupleIn",
+    ),
+    # `Query._add_q` counts the joins of the filters with it, for the `filter()` that `build_filter` is a part of.
+    ("db/models/sql/query.py", "JoinPromoter"): ("db/models/sql/query.py", "Query.build_filter"),
+    # It puts the condition that `build_filter` adds right after the comparison.
+    ("utils/tree.py", "Node.add"): ("db/models/sql/query.py", "Query.build_filter"),
     ("core/handlers/exception.py", "convert_exception_to_response"): (
         "core/handlers/base.py",
         "BaseHandler",
@@ -806,6 +987,20 @@ CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
     ("core/cache/__init__.py", "close_caches"): ("core/handlers/asgi.py", "ASGIHandler.handle"),
     ("core/handlers/base.py", "reset_urlconf"): ("core/handlers/asgi.py", "ASGIHandler.handle"),
     ("core/handlers/asgi.py", "ASGIRequest.close"): ("core/handlers/asgi.py", "ASGIHandler.handle"),
+    ("contrib/auth/__init__.py", "aauthenticate"): ("contrib/auth/backends.py", "ModelBackend"),
+    ("contrib/auth/__init__.py", "aget_user"): ("contrib/auth/backends.py", "ModelBackend"),
+    ("contrib/auth/backends.py", "BaseBackend.aget_all_permissions"): (
+        "contrib/auth/backends.py",
+        "ModelBackend",
+    ),
+    ("contrib/auth/backends.py", "BaseBackend.ahas_perm"): (
+        "contrib/auth/backends.py",
+        "ModelBackend",
+    ),
+    ("contrib/auth/apps.py", "AuthConfig.ready"): ("contrib/auth/models.py", "update_last_login"),
+    ("test/client.py", "ClientMixin._alogin"): ("test/client.py", "AsyncClient"),
+    ("test/client.py", "ClientMixin.alogin"): ("test/client.py", "AsyncClient"),
+    ("test/client.py", "ClientMixin.aforce_login"): ("test/client.py", "AsyncClient"),
     ("contrib/sessions/backends/base.py", "SessionBase.__init__"): (
         "contrib/sessions/middleware.py",
         "SessionMiddleware",
@@ -830,6 +1025,74 @@ CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
         "contrib/sessions/middleware.py",
         "SessionMiddleware",
     ),
+    ("contrib/sessions/backends/db.py", "SessionStore.aload"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/db.py", "SessionStore.acreate"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/db.py", "SessionStore.acreate_model_instance"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/db.py", "SessionStore.get_model_class"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase._aget_new_session_key"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase._aget_or_create_session_key"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase._aget_session"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase._set_session_key"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase._validate_session_key"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase.aget_expiry_age"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase.aget_expiry_date"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase.aset_expiry"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase.aget_expire_at_browser_close"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase.aflush"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase.acycle_key"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase.encode"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
+    ("contrib/sessions/backends/base.py", "SessionBase.decode"): (
+        "contrib/sessions/backends/db.py",
+        "SessionStore",
+    ),
     ("contrib/messages/storage/cookie.py", "CookieStorage.__init__"): (
         "contrib/messages/middleware.py",
         "MessageMiddleware",
@@ -846,6 +1109,14 @@ CALLED_BY: dict[tuple[str, str], tuple[str, str]] = {
 
 # The modules that carry the `# Ported from` headers of the pinned functions.
 PORT_FILES = (
+    "_django/client.py",
+    "_django/passwords.py",
+    "_django/user_model.py",
+    "auth/backends.py",
+    "_django/oracle_params.py",
+    "drivers/oracle/connection.py",
+    "drivers/oracle/errors.py",
+    "drivers/oracle/settings.py",
     "engine/cores.py",
     "_django/prefetch.py",
     "_django/lookups.py",
@@ -867,6 +1138,7 @@ PORT_FILES = (
     "deletion/collect.py",
     "deletion/delete.py",
     "deletion/api.py",
+    "sessions/db.py",
     "_django/fetch.py",
     "_django/deferred.py",
     "_django/refresh.py",
@@ -889,7 +1161,7 @@ PORT_FILES = (
     "_django/raw.py",
 )
 
-_HEADER = re.compile(r"^# Ported from django/(?P<path>\S+?)::(?P<names>.+?) @ ", re.MULTILINE)
+_HEADER = re.compile(r"^ *# Ported from django/(?P<path>\S+?)::(?P<names>.+?) @ ", re.MULTILINE)
 
 
 def _find(module: ast.Module, qualname: str) -> ast.AST | None:

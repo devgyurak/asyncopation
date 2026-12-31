@@ -7,23 +7,28 @@
 # Refresh the header with: uv run python -m tools.guards i18n-stamp README-KO.md
 
 # Language codes (ISO 639-1, upper case) accepted as translation suffixes.
-languages = ["KO"]
+# ES is neutral Latin American Spanish, PT is Brazilian Portuguese.
+languages = ["ES", "KO", "PT"]
 
 # Human-facing documents that must ship with translations.
+# What users read (the README and the guide) has every language; contributor documents only Korean.
 # Agent-facing files (AGENTS.md, CLAUDE.md, .agents/**) are English-only on purpose.
 [required]
-"README.md" = ["KO"]
+"README.md" = ["ES", "KO", "PT"]
 "docs/workflow.md" = ["KO"]
-"docs/guide/setup.md" = ["KO"]
-"docs/guide/migration.md" = ["KO"]
-"docs/guide/reading.md" = ["KO"]
-"docs/guide/relations.md" = ["KO"]
-"docs/guide/writing.md" = ["KO"]
-"docs/guide/transactions.md" = ["KO"]
-"docs/guide/mysql.md" = ["KO"]
-"docs/guide/proxies.md" = ["KO"]
-"docs/guide/api-frameworks.md" = ["KO"]
-"docs/guide/observing.md" = ["KO"]
-"docs/guide/testing.md" = ["KO"]
-"docs/guide/reference.md" = ["KO"]
+"docs/guide/setup.md" = ["ES", "KO", "PT"]
+"docs/guide/migration.md" = ["ES", "KO", "PT"]
+"docs/guide/reading.md" = ["ES", "KO", "PT"]
+"docs/guide/relations.md" = ["ES", "KO", "PT"]
+"docs/guide/writing.md" = ["ES", "KO", "PT"]
+"docs/guide/transactions.md" = ["ES", "KO", "PT"]
+"docs/guide/sessions.md" = ["ES", "KO", "PT"]
+"docs/guide/authentication.md" = ["ES", "KO", "PT"]
+"docs/guide/mysql.md" = ["ES", "KO", "PT"]
+"docs/guide/oracle.md" = ["ES", "KO", "PT"]
+"docs/guide/proxies.md" = ["ES", "KO", "PT"]
+"docs/guide/api-frameworks.md" = ["ES", "KO", "PT"]
+"docs/guide/observing.md" = ["ES", "KO", "PT"]
+"docs/guide/testing.md" = ["ES", "KO", "PT"]
+"docs/guide/reference.md" = ["ES", "KO", "PT"]
 "docs/design/plan.md" = ["KO"]

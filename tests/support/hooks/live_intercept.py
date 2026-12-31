@@ -10,10 +10,12 @@ from __future__ import annotations
 import asyncio
 import uuid
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
+from harness.settings import VENDOR
 from tests.support.aio import wait_while_running
+from tests.support.bare_select import SELECT_1
 from tests.support.executors.ops import raised_by
 from tests.support.executors.scenarios import executor_module
 from tests.support.hooks.events import Recorder, hooks
@@ -22,14 +24,16 @@ from tests.support.hooks.scenarios import Observed, outcome_of
 from tests.support.hooks.transactions import Seen
 from tests.support.live_backend import (
     CURRENT_QUERY_SQL,
-    INT_PARAM,
-    IS_MYSQL_FAMILY,
+    INT_SQL,
+    IS_ORACLE,
+    TEN_TIMES_INT_SQL,
     in_open_transaction,
+    new_marker,
 )
+from tests.support.oracle_admin import text_on_the_server
 
 ALIAS = "default"
 ANNOTATION = "/* asyncopation-interceptor */ "
-CURRENT_QUERY = CURRENT_QUERY_SQL
 MISSING_TABLE = "SELECT * FROM asyncopation_no_such_table"
 SUPPLIED = [(42,), (43,)]
 
@@ -56,16 +60,23 @@ async def _intercepted(interceptor: Any, sql: str, params: Any, *, pinned: bool)
     return Observed(recorder, result, error)
 
 
-async def annotated_real_fetch(*, pinned: bool) -> Observed:
-    """The session's current statement text (`CURRENT_QUERY`) under an interceptor that prepends
-    a SQL comment: the server reports the text it really ran."""
-    return await _intercepted(Prefixing(ANNOTATION), CURRENT_QUERY, None, pinned=pinned)
+async def annotated_real_fetch(*, pinned: bool) -> tuple[str, Observed]:
+    """A statement that asks for its own text, and its outcome under an interceptor that prepends
+    a SQL comment: the server reports the text it really ran. On Oracle a session may not read that,
+    so there the administrator does, by a marker that no other statement has."""
+    if not IS_ORACLE:
+        sql = CURRENT_QUERY_SQL
+        return sql, await _intercepted(Prefixing(ANNOTATION), sql, None, pinned=pinned)
+    marker = new_marker()
+    sql = f"SELECT '{marker}' FROM DUAL"
+    observed = await _intercepted(Prefixing(ANNOTATION), sql, None, pinned=pinned)
+    return sql, replace(observed, result=[(await text_on_the_server(marker),)])
 
 
 async def rewritten_real_fetch(*, pinned: bool) -> Observed:
     """`SELECT <int %s>` with `(1,)`, rewritten to other SQL and parameters by an interceptor."""
-    rewriting = Rewriting(f"SELECT {INT_PARAM} * 10", (2,))
-    return await _intercepted(rewriting, f"SELECT {INT_PARAM}", (1,), pinned=pinned)
+    rewriting = Rewriting(TEN_TIMES_INT_SQL, (2,))
+    return await _intercepted(rewriting, INT_SQL, (1,), pinned=pinned)
 
 
 async def suppressed_real_fetch(*, pinned: bool) -> Observed:
@@ -88,7 +99,7 @@ async def suppressed_in_real_transaction() -> SuppressedInTransaction:
     check that the transaction is still usable; rolled back at the end."""
     async with executor_module().pin(ALIAS) as executor:
         await executor.begin()
-        await executor.fetch_all("SELECT 1", None)
+        await executor.fetch_all(SELECT_1, None)
         with hooks().intercept(Suppressing(list(SUPPLIED))):
             result, error = await outcome_of(executor.fetch_all(MISSING_TABLE, None))
         usable = await in_open_transaction(executor)
@@ -109,23 +120,34 @@ class CancelledInTransaction:
 
 # The work a transaction does, and the check that a rollback undid it. PostgreSQL rolls back a
 # `CREATE TEMPORARY TABLE`. MySQL / MariaDB do not (the table stays until the session ends), so
-# there the table exists before BEGIN and the transaction inserts a row into it.
+# there, and on Oracle, the table exists before BEGIN and the transaction inserts a row into it.
+_CREATE, _DROP = {
+    "mysql": ("CREATE TEMPORARY TABLE {} (id int)", "DROP TEMPORARY TABLE {}"),
+    "mariadb": ("CREATE TEMPORARY TABLE {} (id int)", "DROP TEMPORARY TABLE {}"),
+    "oracle": (
+        "CREATE PRIVATE TEMPORARY TABLE ora$ptt_{} (id int) ON COMMIT PRESERVE DEFINITION",
+        "DROP TABLE ora$ptt_{}",
+    ),
+}.get(VENDOR, ("", ""))
+_NAME = "ora$ptt_{}" if IS_ORACLE else "{}"
+
+
 async def _before_begin(executor: Any, table: str) -> None:
-    if IS_MYSQL_FAMILY:
-        await executor.execute(f"CREATE TEMPORARY TABLE {table} (id int)", None)
+    if _CREATE:
+        await executor.execute(_CREATE.format(table), None)
 
 
 async def _transaction_work(executor: Any, table: str) -> None:
-    if IS_MYSQL_FAMILY:
-        await executor.execute(f"INSERT INTO {table} (id) VALUES (1)", None)
+    if _CREATE:
+        await executor.execute(f"INSERT INTO {_NAME.format(table)} (id) VALUES (1)", None)
     else:
         await executor.execute(f"CREATE TEMPORARY TABLE {table} (id int)", None)
 
 
 async def _work_left(executor: Any, table: str) -> bool:
-    if IS_MYSQL_FAMILY:
-        rows = await executor.fetch_all(f"SELECT COUNT(*) FROM {table}", None)
-        await executor.execute(f"DROP TEMPORARY TABLE {table}", None)
+    if _CREATE:
+        rows = await executor.fetch_all(f"SELECT COUNT(*) FROM {_NAME.format(table)}", None)
+        await executor.execute(_DROP.format(table), None)
         return rows[0][0] > 0
     rows = await executor.fetch_all("SELECT to_regclass(%s)::text", (f"pg_temp.{table}",))
     return rows[0][0] is not None
@@ -145,9 +167,9 @@ async def cancel_interceptor_in_real_transaction(*, after: bool) -> CancelledInT
             await executor.begin()
             await _transaction_work(executor, table)
             with hooks().intercept(interceptor):
-                seen["error"] = await raised_by(executor.fetch_all("SELECT 1", None))
+                seen["error"] = await raised_by(executor.fetch_all(SELECT_1, None))
             seen["broken"] = executor.broken
-            seen["usable"] = await in_open_transaction(executor)
+            seen["usable"] = await in_open_transaction(executor, changed=True)
             seen["rollback_error"] = await raised_by(executor.rollback())
             seen["left"] = await _work_left(executor, table)
 

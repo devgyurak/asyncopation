@@ -1,10 +1,10 @@
 """`async_atomic` blocks that end with a stream still open (ADR-0001 Decisions 7 and 10b, ADR-0003
 Decision 5, ADR-0005 Decisions 1 and 7, ADR-0011 Decisions 3, 8, 11 and 12, amended 2026-12-01).
 
-Tests without a marker hold on PostgreSQL, MySQL and MariaDB alike. Where the backends differ the
+Tests without a marker hold on every backend. Where the backends differ the
 test says so with its marker: `DRAINS_STREAMS_ONLY` (MySQL / MariaDB: an unbuffered stream is
-drained, and a ROLLBACK with one open drops the connection) or `CLOSES_CURSORS_ONLY` (PostgreSQL:
-the server-side cursor is closed at once)."""
+drained, and a ROLLBACK with one open drops the connection) or `CLOSES_CURSORS_ONLY` (PostgreSQL
+and Oracle: the cursor is closed without reading the rest; on Oracle that sends nothing)."""
 
 import asyncio
 
@@ -116,7 +116,9 @@ async def test_the_mysql_family_drops_the_connection_of_an_unread_stream_at_roll
 
 @CLOSES_CURSORS_ONLY
 @EXITS
-async def test_postgresql_keeps_the_connection_of_an_unread_stream_at_rollback(single_pool, how):
+async def test_a_closing_backend_keeps_the_connection_of_an_unread_stream_at_rollback(
+    single_pool, how
+):
     # when
     outcome = await outermost_exit_with_an_open_stream(single_pool, how=how)
     # then
@@ -134,7 +136,7 @@ async def test_the_mysql_family_finishes_the_rollback_event_before_the_stream_s(
 
 @CLOSES_CURSORS_ONLY
 @EXITS
-async def test_postgresql_finishes_the_stream_event_before_the_rollback(single_pool, how):
+async def test_a_closing_backend_finishes_the_stream_event_before_the_rollback(single_pool, how):
     # when
     outcome = await outermost_exit_with_an_open_stream(single_pool, how=how)
     # then
@@ -216,7 +218,7 @@ async def test_the_mysql_family_logs_one_warning_for_a_drain_past_the_bound(
 
 @CLOSES_CURSORS_ONLY
 @CONTINUING_PATHS
-async def test_postgresql_closes_the_cursor_without_draining(table, monkeypatch, path):
+async def test_a_closing_backend_closes_the_cursor_without_draining(table, monkeypatch, path):
     # when
     outcome = await transaction_continues_past_a_drain(table, monkeypatch, path=path)
     # then
@@ -251,7 +253,7 @@ async def test_a_commit_path_drain_cut_by_a_timeout_logs_one_warning(table, monk
 
 
 @CLOSES_CURSORS_ONLY
-async def test_postgresql_commits_before_the_timeout(table, monkeypatch):
+async def test_a_closing_backend_commits_before_the_timeout(table, monkeypatch):
     # when
     outcome = await drain_cancelled_by_a_timeout(table, monkeypatch)
     # then
@@ -287,7 +289,9 @@ async def test_the_mysql_family_breaks_the_transaction_at_a_capped_nested_drain(
 
 
 @CLOSES_CURSORS_ONLY
-async def test_postgresql_rolls_back_a_cancelled_nested_block_to_its_savepoint(table, monkeypatch):
+async def test_a_closing_backend_rolls_back_a_cancelled_nested_block_to_its_savepoint(
+    table, monkeypatch
+):
     # when
     outcome = await nested_block_cancelled_by_a_timeout(
         table, monkeypatch, rows="slow", around="outer"
@@ -327,7 +331,9 @@ async def test_the_mysql_family_refuses_the_outer_block_s_next_statement_after_a
 
 
 @CLOSES_CURSORS_ONLY
-async def test_postgresql_lets_the_outer_block_go_on_after_a_nested_timeout(table, monkeypatch):
+async def test_a_closing_backend_lets_the_outer_block_go_on_after_a_nested_timeout(
+    table, monkeypatch
+):
     # when
     outcome = await nested_block_cancelled_by_a_timeout(
         table, monkeypatch, rows="slow", around="nested", after="statement"
@@ -355,7 +361,9 @@ async def test_the_mysql_family_outer_block_leaving_after_a_capped_drain_raises_
 
 
 @CLOSES_CURSORS_ONLY
-async def test_postgresql_outer_block_leaving_after_a_nested_timeout_commits(table, monkeypatch):
+async def test_a_closing_backend_s_outer_block_leaving_after_a_nested_timeout_commits(
+    table, monkeypatch
+):
     # when
     outcome = await nested_block_cancelled_by_a_timeout(
         table, monkeypatch, rows="slow", around="nested", after="nothing"
@@ -393,7 +401,7 @@ async def test_the_mysql_family_sends_no_commit_past_the_bound_in_a_cancelling_t
 
 @CLOSES_CURSORS_ONLY
 @CANCELLING
-async def test_postgresql_commits_in_a_cancelling_task(table, monkeypatch, how):
+async def test_a_closing_backend_commits_in_a_cancelling_task(table, monkeypatch, how):
     # when
     outcome = await block_in_a_cancelling_task(table, monkeypatch, how=how)
     # then
@@ -430,7 +438,9 @@ async def test_the_mysql_family_notes_the_capped_drain_on_the_failed_body(table,
 
 
 @CLOSES_CURSORS_ONLY
-async def test_postgresql_rolls_back_after_a_failed_body_in_a_cancelling_task(table, monkeypatch):
+async def test_a_closing_backend_rolls_back_after_a_failed_body_in_a_cancelling_task(
+    table, monkeypatch
+):
     # when
     outcome = await block_in_a_cancelling_task(table, monkeypatch, how="swallowed", body="failed")
     # then
@@ -509,7 +519,9 @@ async def test_the_mysql_family_ends_a_cancelled_nested_exit_past_another_task_s
 
 
 @CLOSES_CURSORS_ONLY
-async def test_postgresql_rolls_back_a_cancelled_nested_exit_to_its_savepoint(table, monkeypatch):
+async def test_a_closing_backend_rolls_back_a_cancelled_nested_exit_to_its_savepoint(
+    table, monkeypatch
+):
     # when
     outcome = await stream_closed_by_another_task(table, monkeypatch, level="nested", how="cancel")
     # then
@@ -620,7 +632,7 @@ async def test_a_drain_lost_in_another_task_is_named_on_the_block_s_error(table,
 
 
 @CLOSES_CURSORS_ONLY
-async def test_postgresql_commits_after_another_task_closed_the_stream(table, monkeypatch):
+async def test_a_closing_backend_commits_after_another_task_closed_the_stream(table, monkeypatch):
     # when
     outcome = await stream_closed_by_another_task(
         table, monkeypatch, level="outermost", how="commit"
@@ -658,7 +670,9 @@ async def test_the_mysql_family_ends_a_cancelling_task_s_block_past_another_task
     ],
     ids=["outermost", "nested"],
 )
-async def test_postgresql_commits_a_cancelling_task_s_block(table, monkeypatch, level, expected):
+async def test_a_closing_backend_commits_a_cancelling_task_s_block(
+    table, monkeypatch, level, expected
+):
     # when
     outcome = await stream_closed_by_another_task(table, monkeypatch, level=level, how="swallowed")
     # then
@@ -698,7 +712,7 @@ async def test_the_mysql_family_breaks_the_transaction_when_aclosing_caps_the_dr
     [("outermost", ["BEGIN", "ROLLBACK"]), ("nested", ROLLED_BACK_NESTED_THEN_OUTER)],
     ids=["outermost", "nested"],
 )
-async def test_postgresql_rolls_back_a_block_cancelled_inside_aclosing(
+async def test_a_closing_backend_rolls_back_a_block_cancelled_inside_aclosing(
     table, monkeypatch, level, expected
 ):
     # when
@@ -726,7 +740,7 @@ async def test_a_raw_pin_s_next_statement_after_that_rollback_fails_on_the_mysql
 
 
 @CLOSES_CURSORS_ONLY
-async def test_a_raw_pin_s_next_statement_after_that_rollback_runs_on_postgresql(table):
+async def test_a_raw_pin_s_next_statement_after_that_rollback_runs_on_a_closing_backend(table):
     # when
     outcome = await raw_pin_after_a_rollback_with_an_open_stream(table)
     # then
@@ -797,7 +811,7 @@ async def test_the_mysql_family_drops_the_stream_at_the_outermost_rollback(singl
 
 @CLOSES_CURSORS_ONLY
 @pytest.mark.parametrize("how", ["nosp-cancel", "marked"])
-async def test_postgresql_closes_the_cursor_and_keeps_the_connection(single_pool, how):
+async def test_a_closing_backend_closes_the_cursor_and_keeps_the_connection(single_pool, how):
     # when
     outcome = await exit_without_a_savepoint_to_drain(single_pool, how=how)
     # then

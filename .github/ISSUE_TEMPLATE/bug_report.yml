@@ -38,6 +38,7 @@ body:
         - PostgreSQL
         - MySQL
         - MariaDB
+        - Oracle
     validations:
       required: true
   - type: input

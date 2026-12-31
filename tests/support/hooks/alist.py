@@ -9,6 +9,7 @@ from tests.support.differential import QuerySetFactory
 from tests.support.engine.catalog import ROWS
 from tests.support.engine.evaluate import CompileEnv, book_queryset
 from tests.support.hooks.events import Recorder, hooks
+from tests.support.seeded import in_sync
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,6 @@ async def observed_live_alist(build: QuerySetFactory) -> LiveAlist:
     recorder = Recorder()
     with hooks().observe(recorder, params=True):
         rows = await aq(build()).alist()
-    sql, params = build().query.get_compiler(using="default").as_sql()
+    sql, params = await in_sync(lambda: build().query.get_compiler(using="default").as_sql())
     observed = [(event.sql, tuple(event.params or ())) for event in recorder.started]
     return LiveAlist(observed, [(sql, tuple(params or ()))], len(rows))

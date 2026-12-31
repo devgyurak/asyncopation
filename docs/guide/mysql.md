@@ -20,14 +20,17 @@
 - **Two sets of connections** reach the server. Per worker process and database, plan for the pool's `max_size`,
   the connection of `kill_on_cancel` if you use it, and one for every thread that runs Django's synchronous ORM
   (`CONN_MAX_AGE` decides how long it lives). A process that only serves async views with Asyncopation
-  opens few of the latter; sessions and authentication are what usually does.
+  opens few of the latter. What usually does are Django's sessions and authentication;
+  [our session engine](sessions.md) and [our backend](authentication.md) leave few of them.
 - A cancelled statement can leave its session on the server for a while, so leave room in
   `max_connections` ([below](#cancelled-statements)).
 
 ## Driver and options
 
-`ENGINE` is `django.db.backends.mysql` for both servers. `pip install "django-asyncopation[mysql]"` installs asyncmy and
-`cryptography`, which MySQL 8's default `caching_sha2_password` login needs.
+`ENGINE` is `django.db.backends.mysql` for both servers, or a project backend that subclasses it with
+`ASYNCOPATION["engine"]` naming the canonical engine ([a backend of your project](setup.md#a-backend-of-your-project)).
+`pip install "django-asyncopation[mysql]"` installs asyncmy and `cryptography`, which MySQL 8's default
+`caching_sha2_password` login needs.
 
 `OPTIONS` are shared with mysqlclient and checked against `asyncmy.connect`: a key that only mysqlclient knows
 raises `ImproperlyConfigured`, and so does a true `binary_prefix`, which asyncmy accepts but ignores. Values
@@ -76,7 +79,16 @@ DATABASES = {
 | `max_waiting` | how many may wait at once; 0 is no limit |
 | `max_idle` | seconds a connection may stay idle before it is replaced; not a total lifetime like PostgreSQL's `max_lifetime` |
 
-These are the defaults. On a PostgreSQL alias the `ASYNCOPATION` key raises `ImproperlyConfigured`.
+These are the defaults. With `CONN_HEALTH_CHECKS` a connection is pinged each time the pool lends it, so every query outside a
+transaction makes one more round trip; Django pings once per request.
+
+`ASYNCOPATION["password"]` takes an [async password function](setup.md#passwords-from-a-function) for every connection of the pool, the first
+connection and `kill_on_cancel`. It wins over `PASSWORD` and `OPTIONS["password"]`; `OPTIONS["password_creator"]` is refused beside it.
+MySQL and MariaDB encode passwords as `latin1`, so the function must return text that fits in `latin1`; another result raises `ValueError` naming the function and `latin1`, never the value.
+asyncmy calls the function under the pool's lock, so a slow function holds up every borrow of the alias, even when connections are idle; a
+cache in the function avoids that. With a password function, a login that sends the password as clear text (AWS IAM authentication) still needs
+`OPTIONS["ssl"]` that verifies the server and its host name, as described above. On a PostgreSQL alias `ASYNCOPATION` takes only `password`
+and `engine`; its pool stays in `OPTIONS["pool"]`.
 
 ## Cancelled statements
 

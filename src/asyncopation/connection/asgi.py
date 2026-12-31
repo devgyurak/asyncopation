@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from asyncopation.connection.lifecycle import close, setup
+from asyncopation.drivers import passwords
 
 type Scope = dict[str, Any]
 type Message = dict[str, Any]
@@ -39,7 +40,13 @@ class LifespanApp:
                 try:
                     await setup()
                 except Exception as exc:
-                    await send({"type": "lifespan.startup.failed", "message": str(exc)})
+                    summary = passwords.password_error_summary(exc)
+                    message = (
+                        str(exc)
+                        if summary is None
+                        else f"asyncopation: database startup failed: {summary}"
+                    )
+                    await send({"type": "lifespan.startup.failed", "message": message})
                     return
                 await send({"type": "lifespan.startup.complete"})
             elif message["type"] == "lifespan.shutdown":

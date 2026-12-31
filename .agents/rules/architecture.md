@@ -15,6 +15,7 @@ and it is natively async. Never make `as_sql()` or any expression/lookup method 
 ```
 apps           Django AppConfig entry module (ready() -> connection.configure())
 testing
+auth | sessions   the backend for AUTHENTICATION_BACKENDS and alogin(); the database session store (SESSION_ENGINE = "asyncopation.sessions.db"); composed of the layers below (ADR-0026)
 query          public facade: aq(), AsyncObjects (aobjects), evaluation methods
 relations      the writes of related managers (aadd, aremove, aclear, aset; #129), composed of the two below
 deletion | writes   sans-I/O cores of the Collector; of save, create and bulk_create (neither imports the other)
@@ -30,8 +31,8 @@ drivers | compile
 _django        sole importer of non-public Django APIs (and the one reader of the app registry, `_django.apps`)
 errors         (outside the stack) public exceptions such as ConcurrentQueryError, SyncEvaluationError; imports nothing
 ```
-- `drivers/` is the **only** place that imports `psycopg`, `psycopg_pool`, `asyncmy`.
-  Postgres and MySQL drivers never import each other.
+- `drivers/` is the **only** place that imports `psycopg`, `psycopg_pool`, `asyncmy`, `oracledb`.
+  The drivers never import each other; what two of them share is in `drivers/` itself (`pool_options.py`, `errors.py`, `passwords.py`).
 - `compile/` never performs I/O: no `async def`, no imports of drivers/connection/transaction.
   Server version/features are injected into it by `connection/` (ADR-0004); how Django's
   compilers reach it is ADR-0008 (Accepted): a synchronous `compile_scope` swap
@@ -45,8 +46,8 @@ errors         (outside the stack) public exceptions such as ConcurrentQueryErro
   and every private attribute we access, inside `_django` or not, is a ledger `[[attribute]]`
   entry (ADR-0007).
 - Ported orchestration is a sans-I/O generator core driven by the `engine` runner - never an
-  `async def` copy of a Django function (ADR-0007). Two exceptions compose coroutines and have no statement of their
-  own: `get_or_create()` and its relatives (ADR-0014 Decision 12) and the writes of related managers (ADR-0021 Decision 2). The `async_atomic` control cores live in
+  `async def` copy of a Django function (ADR-0007). Three exceptions compose coroutines and have no statement of their
+  own: `get_or_create()` and its relatives (ADR-0014 Decision 12), the writes of related managers (ADR-0021 Decision 2) and the session store (ADR-0026). The `async_atomic` control cores live in
   `transaction` (below `engine`) and are driven by that layer's own loop with the same contract
   (ADR-0007 Decision 1 amendment, ADR-0011).
 
@@ -58,16 +59,18 @@ ADR-0001 ownership, 0002 pipeline contracts, 0003 driver contract, 0004 lifecycl
 `Collector`, `aq(qs).adelete()` and the engine write requests, 0014 async writes (`asave(obj)` and
 the write methods of `aq(qs)`), 0015 supported proxies, 0016 the check of Django's own connection
 in an open block, 0017 plain model instances, 0018 ASGI handler, 0019 `AsyncModel`, 0020 declared
-queries, 0021 writes of related managers, 0022 `raw()`, 0023 declared async versions
+queries, 0021 writes of related managers, 0022 `raw()`, 0023 declared async versions, 0024 the Oracle driver, 0025 tests that roll back,
+0026 authentication and database sessions, 0027 database passwords from a function and `ASYNCOPATION["engine"]`
 (`docs/adr/`). Code must follow them;
 deviating needs a superseding ADR.
 
 ## Forbidden in src/ (tools/guards: A1xx)
 - `asgiref.sync` (`sync_to_async`, `async_to_sync`), `threading`, `concurrent.futures`,
-  `multiprocessing` - a thread hop is exactly what this project removes. The one exception (ADR-0018
+  `multiprocessing` - a thread hop is exactly what this project removes. Two exceptions. The first (ADR-0018
   Decision 4, allowed by the maintainer on 2026-12-24): `_django/threads.py` sends what may block in a request to the
-  request's thread through Django's `adapt_method_mode`, for `_django.handler` and `_django.middleware` only (import-linter,
-  A106). Do not use it for anything else.
+  request's thread through Django's `adapt_method_mode`, for `_django.handler`, `_django.middleware` and `_django.passwords` only (import-linter,
+  A106). The second (ADR-0026 Decision 3, allowed on 2026-12-28): `_django/passwords.py` hashes passwords in a thread, for
+  `auth.backends` only (import-linter); no other module may name a function that hashes (A107). Do not use them for anything else; the list is closed.
 - `django.db.connection(s)`, `django.db.transaction`, `django.db.router` sync machinery (the only
   exceptions: the `compile_scope` swap and the read-only `configured_databases()` in
   `_django/connections.py`, ADR-0008, and `from django.db.transaction import
@@ -88,8 +91,8 @@ deviating needs a superseding ADR.
 - `BaseWrapper` (the base class of the compile-only wrapper: Django's real PostgreSQL
   `DatabaseWrapper`, but for MySQL / MariaDB the backend-neutral `BaseDatabaseWrapper`, because
   `mysql.base` imports `MySQLdb`) outside `compile/` and `_django/` (the real `DatabaseWrapper`
-  is imported, as `BaseWrapper`, only by `_django/postgresql.py`; `_django/mysql.py` exports
-  `BaseDatabaseWrapper` under the same name; gis backends too);
+  is imported, as `BaseWrapper`, only by `_django/postgresql.py`; `_django/mysql.py` and
+  `_django/oracle.py` export `BaseDatabaseWrapper` under the same name; gis backends too);
   `BaseWrapper` is never renamed on import
   (`BaseWrapper as X`) or rebound (`X = BaseWrapper`), subclassed without `CompileOnlyMixin` first
   or called; the private swap `_django.connections.swapped` outside `compile/scope.py`;
@@ -119,7 +122,8 @@ re-exported at the root; imports nothing; `aq` / `AsyncQuerySet` / `AsyncRawQuer
 `_django.fetch_modes` is not public) and
 `asyncopation.testing` (`__all__`: `capture_queries`, `assert_num_queries`, `QueryCapture`,
 `CapturedQuery`, `RecordingDriver`, `RecordingConnection`, `Statement`, `NoQueuedResult`,
-`Capabilities`, `ExecResult`). `asyncopation.drivers` is internal and
+`Capabilities`, `ExecResult`, `rolled_back`, `RollbackTestCase` and `AsyncClient` (loaded lazily, they import `django.test`); ADR-0025, ADR-0026) and
+the session engine `asyncopation.sessions.db`, `asyncopation.auth.alogin()` and `asyncopation.auth.backends.ModelBackend` (ADR-0026). `asyncopation.drivers` is internal and
 experimental, not public API.
 A public API that pins a connection outside a transaction must first settle ADR-0001 Decision 6c's MySQL/MariaDB limit (maintainer decision 2026-11-30).
 Changing a public signature needs an ADR (`write-adr` skill) and a CHANGELOG entry.

@@ -64,8 +64,8 @@ class PoolStats:
     counts as in use until the replacement is idle). Tests therefore wait for the pool to settle.
 
     ``waiting`` differs per driver (ADR-0004 Decision 6): psycopg_pool counts requests queued for a
-    connection; the asyncmy driver counts acquires in progress, which includes a task that is
-    itself opening a new connection.
+    connection; the asyncmy and Oracle drivers count acquires in progress, which includes a task
+    that is itself opening a new connection.
     """
 
     in_use: int
@@ -74,11 +74,11 @@ class PoolStats:
 
 
 class AsyncDbConnection(Protocol):
-    """One borrowed connection: at most one statement or stream in flight (ADR-0001). Two
+    """One borrowed connection: at most one statement or stream in flight (ADR-0001). Three
     exceptions: on a driver that reports ``Capabilities.rollback_discards_open_streams``,
     ``rollback()`` may run while another task is inside a stream's close (ADR-0003 Decision 2),
-    and the pool's return of the connection may run while a close whose wait the pin exit gave up
-    is still under way (ADR-0003 Decision 5 (e))."""
+    the pool's return of the connection may run while a close whose wait the pin exit gave up
+    is still under way (ADR-0003 Decision 5 (e)), and ``discard()``."""
 
     async def fetch_all(self, sql: str, params: Params) -> list[tuple[Any, ...]]: ...
 
@@ -103,6 +103,13 @@ class AsyncDbConnection(Protocol):
     async def release_savepoint(self, sid: str) -> None: ...
 
     async def rollback_to_savepoint(self, sid: str) -> None: ...
+
+    async def discard(self) -> None:
+        """Close the connection. Any task of its loop may call this, also while another one has a statement under way,
+        which then ends with an error of no promised class. Nothing more is sent. The server rolls back when it notices;
+        until then the statement may run on there and keep its locks. The borrower still returns the connection, which
+        frees its place in the pool. Does nothing on a closed or returned connection, and raises nothing but a cancel."""
+        ...
 
 
 class AsyncDriver(Protocol):

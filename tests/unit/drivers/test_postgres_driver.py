@@ -19,6 +19,7 @@ from tests.support.drivers import (
     opened_stream_cursor_names,
     stream_cursor_name,
 )
+from tests.support.passwords import late_error_during_failed_startup_close
 
 
 def test_stream_cursor_names_carry_the_process_token_and_the_counter():
@@ -179,6 +180,13 @@ async def test_connection_before_open_raises_runtime_error():
     with pytest.raises(RuntimeError):
         async with driver.connection():
             pass
+
+
+async def test_a_late_error_during_failed_startup_close_is_forgotten_after_close():
+    # when
+    stored = await late_error_during_failed_startup_close()
+    # then
+    assert stored is None
 
 
 async def test_close_before_open_and_repeated_close_are_safe():

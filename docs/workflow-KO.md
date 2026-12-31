@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/workflow.md source-sha256=b138c8df3af8 -->
+<!-- i18n: source=docs/workflow.md source-sha256=0217cde91f23 -->
 # 에이전트 개발 워크플로
 
 원문(영어): [workflow.md](workflow.md)
@@ -74,7 +74,7 @@ AGENTS.md 인덱스 블록                               Codex, Pi (Claude는 CL
 CI(`ci.yml`)는 모든 PR과 `develop`·`main` 푸시에서 돌기 때문에 back-merge와
 bypass 머지도 검사된다. 그중 `proxy` 잡(PgBouncer와 ProxySQL 뒤에서 도는 측정과 스위트 일부, ADR-0015)은
 그 푸시와 `proxy` 라벨이 붙은 PR에서만 돈다. `drivers/`, `connection/`, 프록시 서비스를 건드리는 PR에는 라벨을
-붙인다. 커밋/PR 제목은 접두사 하나를 쓴다:
+붙인다. `oracle` 잡은 Oracle Database Free 23에서 통합 테스트를 둘로 나눠 돌린다(ADR-0024). 커밋/PR 제목은 접두사 하나를 쓴다:
 `ADD:` `FIX:` `REF:` `DEL:` `DOCS:` `UPT:` (`commit` 스킬).
 
 ## 3. 서브 에이전트
@@ -99,13 +99,13 @@ bypass 머지도 검사된다. 그중 `proxy` 잡(PgBouncer와 ProxySQL 뒤에�
 | 포맷, 린트 | ruff | 편집 훅, `make lint`, pre-commit, CI |
 | 타입 | ty | `make typecheck`, CI |
 | 레이어 | import-linter | `make guard`, pre-commit, CI |
-| 아키텍처 규칙 (A1xx/A2xx, A102 포함: `django.db.connections`는 `_django/connections.py`의 `swapped` 교체로만 쓰고 `compile/scope.py`만 import하고, 같은 모듈의 읽기 전용 `configured_databases()`는 `connection/lifecycle.py`만 import; A103: 동적 import와 introspection 속성; A101: `MySQLdb`를 import하는 Django 모듈(`mysql.base`, `mysql.introspection`)과 `django.utils.module_loading`은 `import M`, `from M import n`, `from P import M` 형태 모두 금지; A104: psycopg와 Django 모듈이 재노출하는 psycopg 이름은 `drivers/`에서만 (표: `tools/guards/reexports.py`; 어댑터 헬퍼는 `_django/postgresql_adapters.py` 경유이며 이 모듈은 `drivers/postgresql`만 import; Django 모듈의 `mogrify`는 어디서도 금지); A106: `adapt_method_mode`는 ASGI 핸들러에서만; A203: 비공개 Django import는 `asyncopation._django`에서만; ledger의 `[[dependency]]` 행(예: asgiref)은 guard가 형식만 검사하고 A202가 아니라 drift 테스트가 고정) | `tools/guards` | 편집 훅, `make guard`, pre-commit, CI |
+| 아키텍처 규칙 (A1xx/A2xx, A102 포함: `django.db.connections`는 `_django/connections.py`의 `swapped` 교체로만 쓰고 `compile/scope.py`만 import하고, 같은 모듈의 읽기 전용 `configured_databases()`는 `connection/lifecycle.py`만 import; A103: 동적 import와 introspection 속성; A101: `MySQLdb`를 import하는 Django 모듈(`mysql.base`, `mysql.introspection`)과 `django.utils.module_loading`은 `import M`, `from M import n`, `from P import M` 형태 모두 금지; A104: 드라이버(psycopg, asyncmy, oracledb)와 Django 모듈이 재노출하는 드라이버 이름은 `drivers/`에서만 (표: `tools/guards/reexports.py`; 어댑터 헬퍼는 `_django/postgresql_adapters.py` 경유이며 이 모듈은 `drivers/postgresql`만 import; Django 모듈의 `mogrify`는 어디서도 금지); A106: `adapt_method_mode`는 ASGI 핸들러에서만; A107: 비밀번호 해시 함수는 `_django/passwords.py`에서만; A203: 비공개 Django import는 `asyncopation._django`에서만; ledger의 `[[dependency]]` 행(예: asgiref)은 guard가 형식만 검사하고 A202가 아니라 drift 테스트가 고정) | `tools/guards` | 편집 훅, `make guard`, pre-commit, CI |
 | 테스트 규칙: GWT, 제어문 0개 (T1xx-T3xx) | `tools/guards` | 위와 동일 |
 | 언어: 영어 + 번역본 (L1xx/L2xx) | `tools/guards` | 위와 동일 |
 | 에이전트 설정 불일치 | `tools/agentsync.py --check` | `make agents-check`, pre-commit, CI |
-| 정합성 | 3개 백엔드에서 pytest 차등 테스트, `compose_sql`은 순수 Python psycopg로도, drift 스위트(`tests/unit/django_drift`)와 MySQL wrapper 단위 테스트(`tests/unit/compile`, "`MySQLdb`가 로드되지 않음"을 확인하는 subprocess 검사 포함)는 mysqlclient가 설치된 integration job에서도 실행하며 `ASYNCOPATION_REQUIRE_MYSQLDB=1`이면 건너뛰던 MySQL wrapper drift 테스트가 실패로 바뀐다; 단위 테스트(`tests/unit`)는 integration job의 PostgreSQL 칸에서 Python 3.12와 3.14로도 실행(`check` job은 기본 Python으로 실행) | `make test-int`, `make test-compose-python`, `make test-unit`, CI 매트릭스 |
+| 정합성 | 4개 백엔드에서 pytest 차등 테스트(Oracle은 `make test-oracle`. 23은 `ci.yml`에서 PR마다, 21은 `oracle.yml`에서 매일 밤), `compose_sql`은 순수 Python psycopg로도, drift 스위트(`tests/unit/django_drift`)와 MySQL wrapper 단위 테스트(`tests/unit/compile`, "`MySQLdb`가 로드되지 않음"을 확인하는 subprocess 검사 포함)는 mysqlclient가 설치된 integration job에서도 실행하며 `ASYNCOPATION_REQUIRE_MYSQLDB=1`이면 건너뛰던 MySQL wrapper drift 테스트가 실패로 바뀐다; 단위 테스트(`tests/unit`)는 integration job의 PostgreSQL 칸에서 Python 3.12와 3.14로도 실행(`check` job은 기본 Python으로 실행) | `make test-int`, `make test-compose-python`, `make test-unit`, CI 매트릭스 |
 | 업스트림 drift | `tests/unit/django_drift` (ledger, asgiref 핀) | `make test-unit`, CI; `django-main` canary job이 `django_pin` 테스트를 제외하고 이를 `tests/unit/compile`(mysqlclient 설치, `ASYNCOPATION_REQUIRE_MYSQLDB=1`; `ci.yml`의 step `django-drift` / `integration-drift`는 `test_pin_marker.py`가 id로 찾아 `name`을 제외하고 통째로 비교)과 함께 실행하고, 나머지 `tests/unit`과 `tests/integration`도 Django main에서 실행 |
-| E2E | uvicorn + httpx | `make test-e2e`, CI (PostgreSQL, MySQL, MariaDB) |
+| E2E | uvicorn + httpx | `make test-e2e`, CI (PostgreSQL, MySQL, MariaDB, Oracle 23; Oracle 21은 매일 밤) |
 | 보안 | Trivy: `uv.lock`의 알려진 취약점, Dockerfile 실수, 비밀 값 (HIGH와 CRITICAL이면 실패; `trivy.yaml`) | `make trivy`, CI (`trivy.yml`: 모든 PR과 푸시, `develop`은 매주) |
 | 성능 | micro + k6 하네스 | `make bench-micro` / `make bench`, CI (수동 / 야간) |
 | 브랜치 흐름 | GitHub 설정과 ruleset + `branch-policy.yml` + `pr-target.yml` + `CODEOWNERS` | 모든 푸시, PR, 태그 |
@@ -159,7 +159,7 @@ API를 깰 수 있고, 그때는 CHANGELOG의 **Breaking** 항목에 적는다. 
 태그가 올라가면 `.github/workflows/release.yml`이 돈다. 태그가 버전 형식이고, 그 커밋이 `main`에 있으며
 거기서 CI를 통과했고, CHANGELOG에 해당 섹션이 있어야 진행한다(`tools/release.py`). 그다음 태그에서 버전을
 정하고(`pyproject.toml`은 `0.0.0` 그대로), README의 상대 링크가 그 태그의 파일을 가리키게 바꾸고(PyPI는 저장소 없이
-README만 보여준다), 빌드하고, wheel을 한 번 설치해 보고, PyPI에 올린 뒤 GitHub
+README만 보여준다), 빌드하고, wheel을 세 드라이버와 함께 한 번 설치해 보고, PyPI에 올린 뒤 GitHub
 릴리스를 만든다. 릴리스 본문은 CHANGELOG 섹션과 라벨별 머지된 PR 목록이다(`.github/release.yml`).
 
 **첫 릴리스 전에 한 번**(2026-12-26에 마쳤다), 다음 순서로:

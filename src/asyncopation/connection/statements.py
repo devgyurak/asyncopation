@@ -23,6 +23,7 @@ _READS = frozenset(
 _CONTROL = frozenset(
     {"SAVEPOINT", "RELEASE", "ROLLBACK", "COMMIT", "BEGIN", "START", "SET", "RESET", "CLOSE"}
 )
+_ORACLE_SET = re.compile(r"\s*ALTER\s+SESSION\b", re.IGNORECASE)  # settings, as `SET` elsewhere
 # MariaDB: `SET STATEMENT max_statement_time=1 FOR <statement>` and `ANALYZE [FORMAT=JSON] <statement>`,
 # which runs a statement and explains it (`ANALYZE TABLE`, and PostgreSQL's `ANALYZE t`, write statistics).
 _PREFIX = re.compile(
@@ -37,9 +38,15 @@ _WRITES_OR_LOCKS = re.compile(
 )
 # Below `EXPLAIN ANALYZE` only: `SHOW CREATE TABLE` reads, and a column may be called `refresh`.
 _EXPLAINED_WRITES = re.compile(r"\b(?:CREATE|REFRESH|EXECUTE)\b", re.IGNORECASE)
-# Not `FROM unnest(...)` nor `EXTRACT(YEAR FROM NOW())`: a name before a bracket is a function.
+# Not `FROM unnest(...)` nor `EXTRACT(YEAR FROM NOW())`: a name before a bracket is a function. DUAL is Oracle's
+# table of one row for a `SELECT` without a table: the one beside it counts.
 _TABLE = re.compile(
-    r"""(?:\bFROM|\A\s*TABLE)\s+("[^"]+"|`[^`]+`|[\w.]++(?!\s*\())""", re.IGNORECASE
+    r"""(?:\bFROM\s+(?:DUAL\b\s*+(?:\w*+\s*+,\s*+|(?:\w++\s++){0,4}?JOIN\s++))*|\A\s*TABLE\s+)"""
+    r"""("[^"]+"|`[^`]+`|[\w.]++(?!\s*\())""",
+    re.IGNORECASE,
+)
+_TABLE_WITH_DUAL = re.compile(
+    r"""(?:\bFROM\s+|\A\s*TABLE\s+)("[^"]+"|`[^`]+`|[\w.]++(?!\s*\())""", re.IGNORECASE
 )
 # What Django reads about the server when it connects (`contrib.postgres`: the OIDs of hstore and citext).
 _CATALOG = re.compile(r"pg_|information_schema\b|performance_schema\b", re.IGNORECASE)
@@ -72,15 +79,21 @@ def _kind(statement: str) -> Kind:
     statement = _PREFIX.sub("", statement, count=1)
     first = _FIRST_WORD.match(statement)
     word = first[1].upper() if first is not None else ""
-    if word in _CONTROL:
+    if word in _CONTROL or _ORACLE_SET.match(statement) is not None:
         return "control"
     if word == "EXPLAIN" and _EXPLAINED_WRITES.search(statement) is not None:
         return "write"
     return "read" if word in _READS and _WRITES_OR_LOCKS.search(statement) is None else "write"
 
 
-def table_read(sql: Any) -> str:
+def table_read(sql: Any, *, knows_dual: bool = True) -> str:
     """The first table a read names, as it is written there; ``""`` without one (`SELECT VERSION()`) and for a
-    catalog of the server."""
-    found = _TABLE.search(_text(sql) or "")
-    return found[1] if found is not None and _CATALOG.match(found[1]) is None else ""
+    catalog of the server. PostgreSQL does not know DUAL (``knows_dual``), so a table of that name is one of the
+    project there."""
+    text = _text(sql) or ""
+    if knows_dual:
+        names = (found[1] for found in _TABLE.finditer(text))
+        first = next((name for name in names if name.upper() != "DUAL"), "")
+    else:
+        first = next((found[1] for found in _TABLE_WITH_DUAL.finditer(text)), "")
+    return "" if _CATALOG.match(first) else first

@@ -1,22 +1,102 @@
-<!-- i18n: source=docs/guide/testing.md source-sha256=04b54b006c93 -->
+<!-- i18n: source=docs/guide/testing.md source-sha256=087f42ba261c -->
 # 테스트
 
-## 테스트 데이터베이스와 트랜잭션
+## 롤백하는 테스트
 
-Asyncopation은 자기 연결을 쓰므로 Django 테스트의 습관 두 가지가 통하지 않는다.
+Asyncopation은 자기 연결을 쓰므로 Django의 `TestCase`와 함께 쓸 수 없다. 테스트가 Django 연결로 만든 행은 커밋되지 않아서 Asyncopation에
+보이지 않고, Asyncopation이 쓴 행은 커밋되어 남는다. 대신 `RollbackTestCase`를 쓴다.
 
-- **Django의 `TestCase`**는 테스트마다 Django 연결의 트랜잭션으로 감싼다. 테스트가 거기서 만든 행은 커밋되지 않으므로
-  Asyncopation에 보이지 않고, Asyncopation이 쓴 행은 커밋되어 남는다. `TransactionTestCase`(pytest-django에서는
-  `@pytest.mark.django_db(transaction=True)`)를 쓰거나, 전체 실행에 한 번 커밋해 두고 읽기만 하는 데이터를 쓴다.
-  예제는 [아래](#django-테스트-케이스)에 있다.
-- **테스트 러너는** `AppConfig.ready()`가 `DATABASES`를 읽은 뒤에 데이터베이스 이름을 바꾼다. 테스트 데이터베이스가 만들어진
-  뒤, 예를 들어 `setup_databases()` 직후의 세션 픽스처에서 `asyncopation.configure()`를 한 번 호출한다. 그 전에 드라이버를
+```python
+from asyncopation.testing import RollbackTestCase
+
+
+class RenameTests(RollbackTestCase):
+    async def asyncSetUp(self):
+        self.book = await Book.aobjects.acreate(title="old")
+
+    async def test_the_new_title_is_saved(self):
+        await rename(self.book.pk, "new")
+        self.assertEqual((await Book.aobjects.aget()).title, "new")
+```
+
+`asyncSetUp()`, 테스트, `asyncTearDown()`이 한 트랜잭션에서 돌고, 끝나면 롤백된다. Django의 테스트 러너(`--parallel` 포함)와 pytest-django에서
+모두 동작한다.
+
+> [!IMPORTANT]
+> **테스트 데이터는 `asyncSetUp()`에서 Asyncopation으로 만든다.** Django의 연결은 다른 세션이다. 그래서 Django ORM으로 만든 팩토리(factory_boy),
+> `setUpTestData()`, `fixtures`, `Book.objects.create()`는 `TransactionEscapeError`를 낸다. 거기서 만든 행은 테스트에 보이지 않기 때문이다. 이것들이
+> 필요한 테스트는 [`TransactionTestCase`](#transactiontestcase와-함께)를 계속 쓴다. `setUp()`이나 `tearDown()`에서 `async_to_sync()`로 Asyncopation 쿼리를
+> 실행하면 `RuntimeError`가 난다. 트랜잭션은 `asyncSetUp()`부터 `asyncTearDown()`까지만 열려 있기 때문이다.
+
+테스트 대상 코드는 프로덕션에서와 같이 동작한다. `async_atomic(durable=True)`를 쓸 수 있고, `on_commit()` 훅은 가장 바깥 블록이 끝날 때
+실행되며(`captureOnCommitCallbacks()`가 필요 없다), `AsyncClient`로 보낸 요청은 테스트가 만든 행을 본다. [세션](sessions-KO.md#테스트에서)을 쓰는 요청은 `self.async_client`나
+`asyncopation.testing.AsyncClient`로 보낸다. 몇 가지는 다르다.
+
+- **모든 태스크가 연결 하나를 같이 쓴다.** `gather()`의 쿼리는 하나씩 차례로 돌기 때문에, 두 연결 사이의 경쟁 상태나 데드락은 테스트에 드러나지 않는다.
+  블록 안에서 연결이 필요한 다른 태스크를 기다리면 5초 뒤에 `RuntimeError`가 난다(클래스의 `rollback_timeout`이나 `rolled_back(timeout=...)`로 바꾼다).
+- **취소된 문장은 테스트를 오류로 끝낸다.** 연결을 잃기 때문이다. 쿼리를 감싼 `asyncio.timeout()`이 그 예다.
+- **스스로 커밋하는 것도 테스트를 끝낸다.** MySQL, MariaDB, Oracle의 `CREATE TABLE`, `TRUNCATE` 등과, raw SQL의 `COMMIT`이다.
+  데이터베이스에 행이 남았을 수 있으면 오류가 그렇게 알려 준다.
+- **스트림은 열 때 끝까지 읽는다.**
+- **백그라운드 태스크는 테스트와 함께 끝난다.** 아직 도는 태스크는 `RollbackTestCase`가 취소한다. `rolled_back()`에서는 테스트가 끝날 때 쿼리 중인 태스크가
+  있으면 오류다. 테스트 안에서 기다리거나 취소한다.
+- 테스트 메서드는 모두 `async`다. 동기 코드는 Django의 `TestCase`에서 테스트한다.
+- 테스트는 `databases`에 적은 데이터베이스를 쓴다. 기본값은 `"default"` 하나다. 다른 데이터베이스에 쿼리하면 예외가 난다.
+
+자세한 내용은 [ADR-0025](../adr/0025-test-rollback.md)에 있다.
+
+### pytest 픽스처와 함께
+
+`rolled_back()`은 같은 일을 하는 컨텍스트 매니저다. 들어간 태스크와 나오는 태스크가 달라도 되므로 픽스처가 쥐고 있을 수 있다.
+
+```python
+# conftest.py
+import asyncopation
+import pytest
+import pytest_asyncio
+from asyncopation.testing import rolled_back
+
+
+@pytest.fixture(scope="session")
+def django_db_setup(django_db_setup):  # pytest-django가 테스트 데이터베이스를 만든 뒤
+    asyncopation.configure()
+
+
+@pytest_asyncio.fixture
+async def rollback(db):
+    async with rolled_back():
+        yield
+
+
+@pytest_asyncio.fixture
+async def book(rollback):
+    return await Book.aobjects.acreate(title="old")
+```
+
+anyio에서는 `@pytest_asyncio.fixture` 대신 `@pytest.fixture`를 쓰고 테스트에 `@pytest.mark.anyio`를 붙인다. Asyncopation은 asyncio에서만 돌아가므로
+백엔드로 asyncio를 고른다.
+
+```python
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+```
+
+데이터베이스가 여럿이면 이름을 두 곳에 적는다. 픽스처에는 `rolled_back("default", "reports")`, 테스트에는
+`@pytest.mark.django_db(databases=["default", "reports"])`를 쓴다. `db` 픽스처만 쓰면 `default`의 테스트 데이터베이스만 만들어지고, 나머지는 실제
+데이터베이스에 연결된다.
+
+## 테스트 데이터베이스
+
+- **테스트 러너는** `AppConfig.ready()`가 `DATABASES`를 읽은 뒤에 데이터베이스 이름을 바꾼다. `RollbackTestCase`는 이것을 알아서 처리한다. 그 밖에는
+  테스트 데이터베이스가 만들어진 뒤, 예를 들어 위와 같은 세션 픽스처에서 `asyncopation.configure()`를 한 번 호출한다. 그 전에 드라이버를
   열면 실제 데이터베이스에 연결하는 대신 `ImproperlyConfigured`로 실패한다.
+- **풀은 그것을 연 이벤트 루프에 속한다.** 테스트마다 루프가 따로 있으면 테스트 끝에 `await asyncopation.close()`로 풀을 닫는다.
+  다음 쿼리가 다시 연다. 이것도 `RollbackTestCase`는 알아서 한다.
 
-풀은 그것을 연 이벤트 루프에 속한다. 테스트마다 루프가 따로 있으면 테스트 끝에 `await asyncopation.close()`로 풀을 닫는다.
-다음 쿼리가 다시 연다.
+### `TransactionTestCase`와 함께
 
-### Django 테스트 케이스
+Django ORM으로 만든 팩토리를 쓰는 테스트나, 실제 세션이 둘 필요한 테스트(행 잠금, 데드락)에 쓴다. Django가 테스트마다 테이블을 비우므로 더 느리다.
 
 ```python
 import contextlib
@@ -45,42 +125,12 @@ class RenameTests(TransactionTestCase):
             self.assertEqual((await Book.aobjects.aget()).title, "new")
 ```
 
-Django는 테스트마다 테이블을 비우므로 `TestCase`의 롤백보다 느리다. Asyncopation의 코드만 호출하는 테스트는 테스트 본문에서
-스스로 롤백할 수 있다.
-
-```python
-import contextlib
-
-from asyncopation import async_atomic
-
-
-class Undo(Exception): ...
-
-
-async def test_the_new_title_is_saved():
-    with contextlib.suppress(Undo):
-        async with async_atomic():
-            await rename(1, "new")
-            assert (await Book.aobjects.aget(pk=1)).title == "new"
-            raise Undo
-```
-
-픽스처나 `asyncSetUp()`에서는 안 된다. 블록은 자기를 연 태스크의 것이다. 이때 테스트 대상 코드는 savepoint 안에서 돌기 때문에
-`on_commit` 훅이 실행되지 않고, `durable=True`는 예외를 내며,
-[Django 자체 메서드](transactions-KO.md#django-자체-메서드는-블록에-들어가지-않는다)로 쓰면 예외가 난다.
-
-### pytest-django와 함께
+pytest-django에서는 같은 것을 픽스처로 쓴다.
 
 ```python
 # conftest.py
 import asyncopation
-import pytest
 import pytest_asyncio
-
-
-@pytest.fixture(scope="session")
-def django_db_setup(django_db_setup):  # pytest-django가 테스트 데이터베이스를 만든 뒤
-    asyncopation.configure()
 
 
 @pytest_asyncio.fixture
@@ -89,8 +139,6 @@ async def pools(transactional_db):  # 테스트가 끝나면 테이블을 비운
     yield
     await asyncopation.close()
 ```
-
-async 테스트(`@pytest.mark.asyncio`나 `asyncio_mode = auto`)는 `pools` 픽스처를 받고 행은 `aobjects`로 만든다.
 
 ## 쿼리 수 세기
 

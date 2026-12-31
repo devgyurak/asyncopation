@@ -10,7 +10,7 @@ from __future__ import annotations
 import inspect
 import ssl
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import asyncmy
@@ -19,17 +19,9 @@ from asyncmy.constants import CLIENT, FIELD_TYPE
 from django.core.exceptions import ImproperlyConfigured
 
 from asyncopation._django.mysql import ISOLATION_LEVELS, typecast_time
+from asyncopation.drivers.passwords import check_password_function
+from asyncopation.drivers.pool_options import pool_options
 
-# Pool sizes: ADR-0001 Decision 8 (measured in docs/benchmarks.md, "Pool size"); the acquire timeout is
-# the psycopg_pool default.
-DEFAULT_POOL_OPTIONS: dict[str, Any] = {
-    "min_size": 1,
-    "max_size": 10,
-    "timeout": 30.0,
-    "max_waiting": 0,  # 0: no limit on acquires in progress
-    "max_idle": 3600,  # asyncmy `pool_recycle`: a connection idle this long is replaced (seconds)
-}
-_POOL_KEYS = frozenset(DEFAULT_POOL_OPTIONS)
 _CONNECT_PARAMETERS = frozenset(inspect.signature(asyncmy.connect).parameters)
 # OPTIONS keys the driver owns. `conv` carries the decoder shim (a replacement would silently
 # change returned types), `autocommit` is always on (ADR-0003), `cursor_cls` and `echo` belong to
@@ -107,7 +99,7 @@ class MySQLConfig:
     """Everything a ``MySQLDriver`` needs, resolved without I/O."""
 
     alias: str
-    conn_kwargs: dict[str, Any]
+    conn_kwargs: dict[str, Any] = field(repr=False)
     """``asyncmy.connect`` arguments, with ``init_command`` = the user's command plus the
     isolation level assignment (what the probe connection runs)."""
     pool_kwargs: dict[str, Any]
@@ -119,6 +111,7 @@ class MySQLConfig:
     health_checks: bool
     kill_on_cancel: bool = False
     user_init_command: str = ""
+    password_function: Any = field(default=None, repr=False)
 
     def pooled_kwargs(self, *, sql_auto_is_null: bool) -> dict[str, Any]:
         """Connection arguments of a pool member.
@@ -225,25 +218,34 @@ def build_config(
     # Some logins send the password as clear text (AWS IAM authentication, LDAP, PAM). asyncmy refuses
     # them without this option. It cannot be left to OPTIONS, which mysqlclient shares and would reject it.
     kwargs["enable_cleartext_plugin"] = _verifies_server(options.get("ssl"))
-    kwargs.update(options)
-    kwargs["autocommit"] = True
     asyncopation = _asyncopation_options(alias, settings_dict.get("ASYNCOPATION"))
-    pool_options = _pool_options(alias, asyncopation.get("pool"))
+    password_function = asyncopation.get("password")
+    if password_function is not None and "password_creator" in options:
+        raise ImproperlyConfigured(
+            f"DATABASES[{alias!r}]['OPTIONS']['password_creator'] cannot be used beside "
+            "ASYNCOPATION['password']."
+        )
+    kwargs.update(options)
+    if password_function is not None:
+        kwargs.pop("password", None)
+    kwargs["autocommit"] = True
+    pool = pool_options(alias, asyncopation.get("pool"))
     config = MySQLConfig(
         alias=alias,
         conn_kwargs=kwargs,
         pool_kwargs={
-            "minsize": pool_options["min_size"],
-            "maxsize": pool_options["max_size"],
-            "pool_recycle": pool_options["max_idle"],
+            "minsize": pool["min_size"],
+            "maxsize": pool["max_size"],
+            "pool_recycle": pool["max_idle"],
         },
-        acquire_timeout=float(pool_options["timeout"]),
-        max_waiting=pool_options["max_waiting"],
+        acquire_timeout=float(pool["timeout"]),
+        max_waiting=pool["max_waiting"],
         isolation_level=isolation_level or None,
         server_side_cursors=not settings_dict.get("DISABLE_SERVER_SIDE_CURSORS", False),
         health_checks=bool(settings_dict.get("CONN_HEALTH_CHECKS")),
         kill_on_cancel=asyncopation.get("kill_on_cancel", False),
         user_init_command=user_init_command,
+        password_function=password_function,
     )
     kwargs["init_command"] = config.pooled_kwargs(sql_auto_is_null=False)["init_command"]
     return config
@@ -294,54 +296,22 @@ def _check_options(alias: str, options: Mapping[str, Any]) -> None:
 
 
 def _asyncopation_options(alias: str, option: Any) -> Mapping[str, Any]:
-    """``DATABASES[alias]["ASYNCOPATION"]``, its keys and ``kill_on_cancel`` checked."""
+    """``DATABASES[alias]["ASYNCOPATION"]``, its keys, ``kill_on_cancel`` and ``password`` checked."""
     where = f"DATABASES[{alias!r}]['ASYNCOPATION']"
     if option is None:
         return {}
-    if not isinstance(option, Mapping) or set(option) - {"pool", "kill_on_cancel"}:
+    if not isinstance(option, Mapping) or set(option) - {
+        "pool",
+        "kill_on_cancel",
+        "password",
+        "engine",
+    }:
         raise ImproperlyConfigured(
-            f"{where} must be a mapping with the keys 'pool' and 'kill_on_cancel' (both optional)."
+            f"{where} must be a mapping with the keys 'pool', 'kill_on_cancel', 'password' and "
+            "'engine' (all optional)."
         )
     if not isinstance(option.get("kill_on_cancel", False), bool):
         raise ImproperlyConfigured(f"{where}['kill_on_cancel'] must be True or False.")
+    if "password" in option:
+        check_password_function(alias, option["password"])
     return option
-
-
-def _pool_options(alias: str, pool: Any) -> dict[str, Any]:
-    """``DATABASES[alias]["ASYNCOPATION"]["pool"]`` -> validated pool options with defaults."""
-    where = f"DATABASES[{alias!r}]['ASYNCOPATION']"
-    if pool is None:
-        return dict(DEFAULT_POOL_OPTIONS)
-    if not isinstance(pool, Mapping):
-        raise ImproperlyConfigured(f"{where}['pool'] must be a mapping, not {type(pool).__name__}.")
-    unknown = sorted(str(key) for key in pool if key not in _POOL_KEYS)
-    invalid = sorted(
-        str(key) for key, value in pool.items() if key in _POOL_KEYS and _invalid(key, value)
-    )
-    if unknown or invalid:
-        raise ImproperlyConfigured(
-            f"{where}['pool'] is invalid: unknown keys {unknown}; invalid values {invalid} "
-            "(min_size int >= 0, max_size int >= 1, max_waiting int >= 0, "
-            "max_idle int >= 1 (whole seconds a connection may stay idle, asyncmy `pool_recycle`), "
-            "timeout int or float > 0; a bool is never accepted)."
-        )
-    merged = {**DEFAULT_POOL_OPTIONS, **pool}
-    if "max_size" not in pool:
-        merged["max_size"] = max(DEFAULT_POOL_OPTIONS["max_size"], merged["min_size"])
-    if merged["min_size"] > merged["max_size"]:
-        raise ImproperlyConfigured(
-            f"{where}['pool']: min_size {merged['min_size']} is greater than max_size "
-            f"{merged['max_size']}."
-        )
-    return merged
-
-
-_MINIMUMS = {"min_size": 0, "max_size": 1, "max_waiting": 0, "max_idle": 1}
-
-
-def _invalid(key: str, value: Any) -> bool:
-    if isinstance(value, bool):
-        return True
-    if key in _MINIMUMS:
-        return not isinstance(value, int) or value < _MINIMUMS[key]
-    return not isinstance(value, int | float) or value <= 0

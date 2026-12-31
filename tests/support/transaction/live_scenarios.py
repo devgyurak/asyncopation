@@ -11,6 +11,7 @@ the outermost block. The sync side runs in a worker thread on Django's own conne
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -19,6 +20,7 @@ from django.db import DatabaseError, connections, transaction
 from django.db.transaction import TransactionManagementError
 from django.test.utils import CaptureQueriesContext
 
+from asyncopation.testing import rolled_back
 from tests.support.capture.counts import AsyncCounter, Counts, SyncCounter
 from tests.support.hooks.events import Recorder
 from tests.support.seeded import in_sync
@@ -32,6 +34,7 @@ from tests.support.transaction.live_sql import (
     insert,
     insert_sql,
     observed_controls,
+    visible_names,
 )
 
 
@@ -225,9 +228,12 @@ async def _async_run(block: Atomic, table: str) -> tuple[list[str], list[str], C
 
 
 # --------------------------------------------------------------------------- both
-async def atomic_differential(name: str, table: str) -> AtomicDifferential:
+async def atomic_differential(
+    name: str, table: str, *, in_a_test: bool = False
+) -> AtomicDifferential:
     """Run scenario ``name`` through sync ``atomic`` then through ``async_atomic`` (the table is
-    emptied before each side)."""
+    emptied before each side). With ``in_a_test`` the second runs inside ``rolled_back()`` (ADR-0025), where its rows
+    are read before the rollback."""
     block = SCENARIOS[name]
     await clear_table(table)
     sync_hooks, sync_controls, sync_queries, sync_error = await in_sync(
@@ -235,8 +241,8 @@ async def atomic_differential(name: str, table: str) -> AtomicDifferential:
     )
     sync = Run(await committed_names(table), sync_hooks, sync_controls, sync_queries, sync_error)
     await clear_table(table)
-    async_hooks, async_controls, async_queries, async_error = await _async_run(block, table)
-    async_ = Run(
-        await committed_names(table), async_hooks, async_controls, async_queries, async_error
-    )
+    async with rolled_back() if in_a_test else nullcontext():
+        async_hooks, async_controls, async_queries, async_error = await _async_run(block, table)
+        rows = await (visible_names if in_a_test else committed_names)(table)
+    async_ = Run(rows, async_hooks, async_controls, async_queries, async_error)
     return AtomicDifferential(sync, async_)

@@ -6,7 +6,7 @@ Claude Code loads this file through `CLAUDE.md`.
 ## Project
 Asyncopation (`django-asyncopation`, import `asyncopation`) gives the Django ORM a truly
 asynchronous execution path: Django's compiler still generates SQL (sync, no I/O), and we
-execute it on native async drivers (psycopg3, asyncmy) with contextvars-based connection
+execute it on native async drivers (psycopg3, asyncmy, python-oracledb) with contextvars-based connection
 ownership. Python 3.12+, Django 6.1 (pinned minor), ASGI only. Status: alpha.
 
 Read before non-trivial work: `docs/design/plan.md` (plan and roadmap), `docs/architecture.md`
@@ -17,6 +17,7 @@ Read before non-trivial work: `docs/design/plan.md` (plan and roadmap), `docs/ar
 |---|---|
 | Install | `uv sync --group mysql-sync` (`make check` imports Django's real MySQL backend (the driver settings tests and the drift suite compare ported code with it), which needs mysqlclient: `brew install mysql-client pkg-config` / `apt install libmysqlclient-dev`; a plain `uv sync` removes it) |
 | Databases | `make db-up` / `make db-down` (docker compose: postgres 25432, mysql 23306, mariadb 23307) |
+| Oracle | `make oracle-up` (21530; 7 GB of disk, 2 GB of memory, so not part of `make db-up`) and `make test-oracle` (the integration suite, about 40 minutes) |
 | Fast gate | `make check` (ruff format check, ruff lint, ty with the `examples` group, import-linter, guards, agents-check, unit tests) |
 | Format | `make fmt` (ruff format + ruff check --fix) |
 | Integration | `make test-int` (`ASYNCOPATION_DB=postgresql\|mysql\|mariadb`) |
@@ -38,13 +39,13 @@ saying why (prefer the stack in the plan; otherwise justify in the PR).
    `from django.db.transaction import TransactionManagementError` in `_django/transaction.py`,
    ADR-0007 D5, ADR-0001 6c; and `_django/threads.py`, through which the ASGI handler and its middlewares send
    what may block to the request's thread with Django's `adapt_method_mode`, ADR-0018 D4, allowed by the
-   maintainer on 2026-12-24). The list above is closed: no further exceptions, and guards A101/A102 are never narrowed for one (maintainer decision, 2026-11-25).
+   maintainer on 2026-12-24; and `_django/passwords.py`, which hashes passwords in a thread, ADR-0026 D3, allowed on 2026-12-28). The list above is closed: no further exceptions, and guards A101/A102 are never narrowed for one (maintainer decision, 2026-11-25).
    SQL generation stays sync; I/O is async.
-2. **Layering** is enforced (`make guard`). Drivers are the only importers of psycopg/asyncmy.
+2. **Layering** is enforced (`make guard`). Drivers are the only importers of psycopg/asyncmy/oracledb.
 3. **Tests:** Given/When/Then markers and **zero control flow** (`for/while/if/try/match/
    comprehensions/ternaries`) in test modules. Logic goes to `tests/support/`.
 4. **Differential correctness:** read APIs must match the sync ORM (values, types, order,
-   exceptions) on PostgreSQL, MySQL and MariaDB.
+   exceptions) on PostgreSQL, MySQL, MariaDB and Oracle.
 5. **Django internals** used or ported are recorded in `docs/django-api-ledger.toml`.
 6. **English** for comments, docstrings, docs, commits. Selected human docs have `-XX`
    translations (`README-KO.md`) that must stay in sync (`docs/i18n.toml`).
@@ -135,8 +136,8 @@ stop them from merging or tagging; this rule does.
 | [`perf-bench`](.agents/skills/perf-bench/SKILL.md) | Benchmark harness - in-process micro-benchmarks and k6 load tests comparing WSGI+sync, ASGI+core async and ASGI+Asyncopation, with DB connection and memory sampling and baseline comparison. Use for hot-path changes, performance questions and releases. |
 | [`port-django-internals`](.agents/skills/port-django-internals/SKILL.md) | Procedure for porting or reusing Django internals (ModelIterable, prefetch_one_level, Collector, fetch modes, get_or_create...) into async code with attribution, ledger entries and drift protection. Use before copying or importing any non-public Django code. |
 | [`review-change`](.agents/skills/review-change/SKILL.md) | Multi-agent code review workflow for the current change - mechanical gates, then arch-guardian, code-reviewer and test-reviewer in parallel, consolidated into one verdict. Use before every commit/PR on src/ or tests/, and when asked to review. |
-| [`test-db`](.agents/skills/test-db/SKILL.md) | Start, stop, reset and troubleshoot the docker-compose test databases (PostgreSQL 17, MySQL 8.4, MariaDB 11.8) and the PgBouncer and ProxySQL proxy services, and select the backend or proxy for tests. Use when tests cannot connect or a backend- or proxy-specific run is needed. |
-| [`translate-docs`](.agents/skills/translate-docs/SKILL.md) | Keep -XX translations (README-KO.md, docs/guide/*-KO.md, docs/workflow-KO.md, docs/design/plan-KO.md) in sync with their English sources and stamp the i18n header. Use when guards report L201/L202/L203 or after editing a translated English document. |
+| [`test-db`](.agents/skills/test-db/SKILL.md) | Start, stop, reset and troubleshoot the docker-compose test databases (PostgreSQL 17, MySQL 8.4, MariaDB 11.8, Oracle 23) and the PgBouncer and ProxySQL proxy services, and select the backend or proxy for tests. Use when tests cannot connect or a backend- or proxy-specific run is needed. |
+| [`translate-docs`](.agents/skills/translate-docs/SKILL.md) | Keep -XX translations (README and docs/guide in Spanish -ES, Korean -KO and Portuguese -PT; docs/workflow.md and docs/design/plan.md in Korean) in sync with their English sources and stamp the i18n header. Use when guards report L201/L202/L203 or after editing a translated English document. |
 | [`write-adr`](.agents/skills/write-adr/SKILL.md) | Write an Architecture Decision Record for an expensive-to-reverse decision (connection strategy, public API, supported versions, driver behaviour). Use when architect says an ADR is needed or a change deviates from the plan. |
 | [`write-tests`](.agents/skills/write-tests/SKILL.md) | How to write tests in this repo - Given/When/Then markers, zero control flow, fixtures (readonly_db, writable_db, differential), parametrize/Hypothesis instead of loops. Use whenever creating or editing files under tests/. |
 <!-- agentsync:end -->

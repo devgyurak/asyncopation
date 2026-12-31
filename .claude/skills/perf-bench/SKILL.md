@@ -115,7 +115,7 @@ pool calls:
 ```bash
 make bench BENCH_ARGS="--configs wsgi,asgi-core,asgi-core-pool,asyncopation --scenarios single,gather,nplus1,write --duration 10s --vus 50"
 ```
-`bench/run.py` per config: prepares `bench_asyncopation` DB (create + seed), starts the server
+`bench/run.py` per config: prepares `bench_asyncopation` DB (create + seed; on Oracle the tables of the tests), starts the server
 (gunicorn for `wsgi`, uvicorn for ASGI configs, same worker count), waits for `/ready/` (no query, so no connection of its own),
 pins the default database account (`ASYNCOPATION_DB_USER=asyncopation`, `bench.db.bench_env`), uses `--lifespan on` for the `asyncopation` config on every backend (its pools are opened at startup by `LifespanApp`, ADR-0004, so the first requests do not pay for the open and the probe) and `--lifespan off` for `asgi-core` and `asgi-core-pool` (they do not use the registry). A server that fails to start is reported as an `error` row instead of aborting the run. The runner
 samples DB connections (`pg_stat_activity`; the processlist from `performance_schema` on MySQL and `information_schema` on MariaDB) and server RSS
@@ -129,7 +129,7 @@ says to disable persistent connections under ASGI and to use the backend's pool,
 |---|---|---|
 | `wsgi` | persistent (`CONN_MAX_AGE=600`), one per thread | `--connections` threads |
 | `asgi-core` | a new one per request (`CONN_MAX_AGE=0`, Django's default). Never set it higher: under ASGI each request has a thread of its own, so a kept connection is not used again and they pile up to the server's limit | none |
-| `asgi-core-pool` | Django's pool; PostgreSQL only, `unavailable` on MySQL / MariaDB, where Django has none | `--connections` |
+| `asgi-core-pool` | Django's pool; PostgreSQL and Oracle, `unavailable` on MySQL / MariaDB, where Django has none | `--connections` |
 | `asyncopation` | its own pool | `--connections` |
 
 `asyncopation` is also served by our ASGI handler; the other ASGI configs keep Django's (`ASYNCOPATION_ASGI_HANDLER=django`, ADR-0018).
@@ -138,7 +138,7 @@ much of a difference is the handler and how much the ORM. The harness site has n
 a synchronous one takes the handler's gain away.
 
 `--connections` defaults to 10. Say with every published number:
-- **PostgreSQL:** `asgi-core-pool` is Django's recommended set-up, so compare `asyncopation` with it. The
+- **PostgreSQL and Oracle:** `asgi-core-pool` is Django's recommended set-up, so compare `asyncopation` with it. The
   difference to `asgi-core` contains the cost of a connection per request.
 - **MySQL / MariaDB:** the only async Django row is `asgi-core`, so its difference to `asyncopation` always contains
   the cost of a connection per request. `wsgi` is the only Django row without that cost. A third-party
@@ -184,8 +184,8 @@ that is not quiet.
 
 ## Updating the baseline
 Only on a quiet machine, after a reviewed perf change, and the maintainer decides about it (`docs/workflow.md`). (The first baselines are from a busy machine; their `meta.machine` says so.)
-Write a combined result to `bench/baseline/<backend>.json`, update the tables of `docs/benchmarks.md` and of the README (they quote
-the baselines) and commit with `UPT: update the <backend> baseline` explaining why.
+Write a combined result to `bench/baseline/<backend>.json` (Oracle: `bench/report/load-oracle.json`, from GitHub runners), update the tables of `docs/benchmarks.md` and of the README and its
+translations (they quote the baselines) and commit with `UPT: update the <backend> baseline` explaining why.
 
 ## Threads and processes without the GIL
 `make bench-free-threading` (`bench/free_threading/`, PostgreSQL, in a container with Python 3.14 and 3.14t) runs

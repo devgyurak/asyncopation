@@ -10,10 +10,11 @@ from django.db.models import Count
 
 from harness.catalog.models import AuthorProfile, Book
 from tests.support.read_api import compare
+from tests.support.unions import union_of
 
 
 def _union():
-    return Book.objects.filter(pk__lt=10).union(Book.objects.filter(pk__gt=5))
+    return union_of(Book.objects.filter(pk__lt=10), Book.objects.filter(pk__gt=5))
 
 
 def _sliced():

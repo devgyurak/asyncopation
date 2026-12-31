@@ -6,6 +6,16 @@ from django.core.handlers.asgi import ASGIHandler as DjangoHandler
 from django.test import override_settings
 
 from asyncopation._django.middleware import NATIVE
+from tests.support.asgi.loading import (
+    OTHERS,
+    WITH_COUNTED,
+    Reads,
+    loaded_with,
+    made,
+    put_back_meanwhile,
+    read_before,
+    set_by_the_project,
+)
 from tests.support.asgi.run import (
     HANDLERS,
     HOSTS,
@@ -155,16 +165,63 @@ async def test_the_response_and_the_request_are_closed_and_the_urlconf_is_reset(
     assert ours.urlconf is None
 
 
-async def test_the_setting_is_what_the_project_wrote_after_loading():
+@pytest.mark.parametrize("kind", [list, tuple])
+@pytest.mark.parametrize("inside", ["nothing", "django", "ours"])
+def test_only_our_handler_reads_our_middlewares(inside, kind):
+    # when
+    loading = loaded_with(inside, kind)
+    # then: also when a middleware makes a handler of its own while ours loads
+    assert loading.by["ours"] == loading.expected
+    assert loading.inner == loading.expected_inner
+    assert loading.setting_meanwhile == loading.written
+    assert loading.setting_afterwards is loading.written
+
+
+def test_a_handler_of_the_project_reads_what_it_wrote_while_it_loads():
     # when
     with override_settings(MIDDLEWARE=MIDDLEWARES):
-        HANDLERS["ours"]()
-        after = settings.MIDDLEWARE
+        Reads()
     # then
-    assert after is MIDDLEWARES
+    assert Reads.read == MIDDLEWARES[::-1] * 2
 
 
-async def test_the_setting_is_put_back_when_a_middleware_does_not_load():
+@pytest.mark.parametrize("times", [0, 1, 2])
+def test_a_handler_loads_again_when_another_put_the_setting_back(times):
+    # when
+    loaded, calls, afterwards = put_back_meanwhile(times)
+    # then
+    assert loaded[1:] == list(map(NATIVE.get, MIDDLEWARES[::-1]))
+    assert calls == times + 1
+    assert made == ["once"]
+    assert afterwards is WITH_COUNTED
+
+
+def test_a_handler_that_is_always_disturbed_stops_loading():
+    # when
+    with pytest.warns(RuntimeWarning, match="Django's middlewares"):
+        loaded, calls, _ = put_back_meanwhile(1000)
+    # then: Django's own classes, which are slower
+    assert loaded == WITH_COUNTED[::-1]
+    assert (calls, made) == (10, ["once"])
+
+
+def test_a_setting_that_the_project_makes_while_it_loads_is_kept():
+    # when
+    calls, afterwards = set_by_the_project()
+    # then
+    assert (calls, afterwards) == (1, OTHERS)
+
+
+@pytest.mark.parametrize("whose", ["the package", "a handler of Django"])
+def test_a_read_of_the_setting_before_ours_gets_what_the_project_wrote(whose):
+    # when
+    read, loaded = read_before(whose)
+    # then
+    assert read == MIDDLEWARES[::-1]
+    assert loaded == list(map(NATIVE.get, read))
+
+
+async def test_the_setting_is_what_the_project_wrote_when_a_middleware_does_not_load():
     # given
     broken = [*MIDDLEWARES, "tests.support.asgi.site.no_such_middleware"]
     # when
@@ -172,16 +229,7 @@ async def test_the_setting_is_put_back_when_a_middleware_does_not_load():
         with pytest.raises(ImportError):
             HANDLERS["ours"]()
         after = settings.MIDDLEWARE
+        read = list(reversed(after))
     # then
-    assert after is broken
-
-
-async def test_a_handler_that_loads_beside_another_puts_back_what_the_project_wrote():
-    # given: the setting as the other one has it while it loads
-    replaced = list(map(NATIVE.get, MIDDLEWARES))
-    # when
-    with override_settings(MIDDLEWARE=replaced):
-        HANDLERS["ours"]()
-        after = settings.MIDDLEWARE
-    # then
-    assert after == MIDDLEWARES
+    assert after == broken
+    assert read == broken[::-1]

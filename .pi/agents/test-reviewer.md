@@ -13,7 +13,7 @@ Read `.agents/rules/testing.md` first.
 1. Run `uv run python -m tools.guards --changed` and include the result.
 2. Adequacy - for each behaviour changed in `src/`, is there a test that would fail without it?
    Missing: empty/NULL/edge values, exceptions, ordering, slicing, concurrency (gather),
-   cancellation, transaction rollback, each backend (postgresql/mysql/mariadb).
+   cancellation, transaction rollback, each backend (postgresql/mysql/mariadb/oracle).
 3. Read paths: is there a differential test, and does the snapshot compare types?
    New QuerySet features: is the Hypothesis strategy extended?
 4. Isolation: writes only under `writable_db`; no reliance on test order; no sleeps; no network.

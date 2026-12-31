@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator, Iterator
 import pytest
 
 from harness.catalog.models import Author, Tag
-from harness.settings import PROXY
+from harness.settings import PROXY, VENDOR
 from tests.conftest import Differential
 from tests.support.alist_env import asyncopation_runner, prepare_registry, release_drivers
 from tests.support.lifecycle.checks import assert_registry_clean
@@ -39,6 +39,18 @@ def exclusive_proxy_run() -> Iterator[None]:
                 returncode=1,
             )
         reset_proxy_state()  # what an aborted earlier run may have left on the proxy
+        yield
+
+
+@pytest.fixture(scope="session", autouse=True)
+def oracle_accepts_connections() -> Iterator[None]:
+    """On Oracle the listener refuses connections when many are opened in a short time."""
+    if VENDOR != "oracle":
+        yield
+        return
+    from harness.oracle_listener import informed_listener
+
+    with informed_listener():
         yield
 
 

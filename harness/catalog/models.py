@@ -52,6 +52,8 @@ from asyncopation import (
     async_override,
     async_version_of,
 )
+from harness.catalog.fields import comparable_json, comparable_text
+from harness.settings import STORES_GENERATED_COLUMNS
 
 
 class PublisherManager(models.Manager):
@@ -99,7 +101,7 @@ class AuthorProfile(models.Model):
     aobjects = AsyncObjects()
 
     author = models.OneToOneField(Author, on_delete=models.CASCADE, related_name="profile")
-    bio = models.TextField()
+    bio = comparable_text()
     website = models.URLField(blank=True)
 
 
@@ -139,7 +141,7 @@ class Book(models.Model):
     pages = models.PositiveIntegerField()
     published = models.BooleanField(default=False)
     published_at = models.DateTimeField(null=True)
-    metadata = models.JSONField(default=dict)
+    metadata = comparable_json(default=dict)
     comments = GenericRelation("Comment", related_query_name="book")
 
     class Meta:
@@ -511,7 +513,7 @@ class Invoice(models.Model):
     total = models.GeneratedField(
         expression=F("quantity") * F("unit_price"),
         output_field=models.IntegerField(),
-        db_persist=True,
+        db_persist=STORES_GENERATED_COLUMNS,
     )
     number = models.IntegerField(db_default=7)
     issued_at = models.DateTimeField(db_default=Now())
@@ -579,7 +581,8 @@ class Houseboat(Vessel, Cabin):
 
 class StallManager(models.Manager):
     def get_queryset(self) -> models.QuerySet[Any]:
-        return super().get_queryset().filter(market__name__gt="")
+        # Every stall, on Oracle too: nothing is greater than `""` there.
+        return super().get_queryset().filter(market__name__isnull=False)
 
 
 class Stall(models.Model):

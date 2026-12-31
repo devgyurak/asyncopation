@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/design/plan.md source-sha256=dad605981134 -->
+<!-- i18n: source=docs/design/plan.md source-sha256=c3363e581a3f -->
 # Asyncopation — 진짜 비동기 Django ORM 설계 및 로드맵
 
 > 상태: 구상 / 설계 초안
@@ -344,6 +344,13 @@ books = await aq(author.book_set.filter(published=True)).alist()
 - [x] django-modern-rest, django-ninja, django-bolt, adrf 연동 예제와 어댑터: `examples/api_frameworks`, `docs/guide/api-frameworks-KO.md`. JWT 인증은 아직 남아 있다(#127)
 - [x] free-threaded Python 측정 (`docs/free-threading.md`). 아직 지원 버전은 아니다
 - [x] 사용자 문서 (#25), MySQL 설정 안내 (#37): `docs/guide/`의 사용자 가이드(영어와 한국어), 짧은 README, 예제를 컴파일하고 링크와 공개 이름을 확인하는 테스트
+
+### 0.2.0 체크리스트
+
+- [x] python-oracledb를 쓰는 Oracle 지원 (#157, [ADR-0024](../adr/0024-oracle-driver.md)): 컴파일 전용 wrapper(PR #163), 드라이버(PR #164), 읽기(PR #165), 쓰기(PR #166), 그리고 E2E, Oracle 21에서 밤마다 하는 실행, 가이드, 벤치마크(PR #167)
+- [x] 롤백하는 테스트: `RollbackTestCase`와 `rolled_back()` (#158, PR #168, [ADR-0025](../adr/0025-test-rollback.md))
+- [x] Asyncopation 연결을 쓰는 인증과 DB 세션 (#159, [ADR-0026](../adr/0026-authentication-and-sessions.md)): 세션과 그 미들웨어는 PR #171, 백엔드와 `alogin()`은 PR #173
+- [x] 바뀌는 데이터베이스 비밀번호 (#160, [ADR-0027](../adr/0027-changing-database-passwords.md))
 
 ---
 

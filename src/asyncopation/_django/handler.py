@@ -17,6 +17,9 @@ path runs.
 from __future__ import annotations
 
 import asyncio
+import sys
+import warnings
+from collections.abc import Iterator
 from contextlib import closing, suppress
 from typing import Any
 
@@ -30,10 +33,15 @@ from django.core.handlers.asgi import get_script_prefix  # ty: ignore[missing-mo
 from django.http.response import HttpResponseBase
 from django.urls import set_script_prefix, set_urlconf
 
-from asyncopation._django.middleware import DJANGO_S, NATIVE, CsrfViewMiddleware, check_view
+from asyncopation._django.middleware import (
+    NATIVE,
+    CsrfViewMiddleware,
+    check_view,
+    is_code_of_django,
+)
 from asyncopation._django.threads import as_django_runs_it, request_has_a_thread
 
-__all__ = ["ASGIHandler"]
+__all__ = ["ASGIHandler", "OurMiddlewares"]
 
 # (module, name) of the receivers Django connects itself. By name: they belong to the synchronous
 # connections, which nothing here may touch.
@@ -48,37 +56,111 @@ _KNOWN_RECEIVERS = frozenset(
 
 
 _caches: Any = caches
+# How often a handler loads its middlewares when others that load at the same time are in its way.
+_ATTEMPTS = 10
 
 
-class ASGIHandler(DjangoASGIHandler):
-    """``ASGIHandler`` of Django; see the module docstring."""
+class _Paths:
+    """Before ``list`` or ``tuple`` in the bases: the setting ``MIDDLEWARE`` while a handler of ours loads, see
+    ``load_middleware()``."""
+
+    written: Any  # by the project
+
+    def __reversed__(self) -> Iterator[str]:
+        paths: Any = self
+        written = [paths[index] for index in range(len(paths) - 1, -1, -1)]
+        asks = sys._getframe(1)
+        handler = asks.f_locals.get("self")
+        # By the caller, so that nobody else who reads the setting meanwhile gets our paths, a `load_middleware()` of
+        # the project neither.
+        if (
+            asks.f_code.co_name == "load_middleware"
+            and is_code_of_django(asks.f_code, "core/handlers/base.py")
+            and isinstance(handler, OurMiddlewares)
+        ):
+            handler._unread = None
+            return iter([NATIVE.get(path, path) for path in written])
+        return iter(written)
+
+
+class _ListOfPaths(_Paths, list[str]):
+    pass
+
+
+class _TupleOfPaths(_Paths, tuple[str, ...]):
+    pass
+
+
+def _paths_of(setting: Any) -> Any:
+    written = setting.written if isinstance(setting, _Paths) else setting
+    paths = _TupleOfPaths(written) if isinstance(written, tuple) else _ListOfPaths(written)
+    paths.written = written
+    return paths
+
+
+class _PutBack(Exception):
+    """Another handler put the setting back before Django read it for this one."""
+
+
+class OurMiddlewares:
+    """Before a handler of Django in the bases: loads our classes in the place of the middlewares that need no
+    thread. The server's handler and the one of the test client have it."""
+
+    # The paths that Django has not read yet, while this handler loads.
+    _unread: Any = None
+    _last_attempt = False
 
     def load_middleware(self, is_async: bool = False) -> None:
         """Django's, with our classes in the place of the middlewares that need no thread.
 
-        Django imports the classes itself, by the paths in the setting; it is put back at once, so
-        that system checks and everybody else see what the project wrote. A handler that loads in
-        another thread at the same time may have replaced it already."""
-        configured = settings.MIDDLEWARE
-        replaced = any(path in DJANGO_S for path in configured)
-        settings.MIDDLEWARE = [NATIVE.get(path, path) for path in configured]
-        try:
-            django_s: Any = super()
-            django_s.load_middleware(is_async)
-        finally:
-            settings.MIDDLEWARE = (
-                [DJANGO_S.get(path, path) for path in configured] if replaced else configured
-            )
+        Django imports the classes itself, by the paths in the setting, which it reads once and in reverse. Meanwhile
+        the setting is an equal list or tuple that answers this method of our handlers with our paths, and everybody
+        else with what the project wrote. Afterwards it is the object of the project again. A handler that loads in
+        another thread may put that back before Django reads it here: then this one starts again, before it has made a
+        middleware. A setting that somebody else makes meanwhile is kept, and so is what Django loads for it."""
+        django_s: Any = super()
+        for attempt in range(1, _ATTEMPTS + 1):
+            ours = _paths_of(settings.MIDDLEWARE)
+            settings.MIDDLEWARE = self._unread = ours
+            self._last_attempt = attempt == _ATTEMPTS
+            try:
+                return django_s.load_middleware(is_async)
+            except _PutBack:
+                continue
+            finally:
+                self._unread = None
+                if settings.MIDDLEWARE is ours:
+                    settings.MIDDLEWARE = ours.written
+
+    def _before_the_first_middleware(self) -> None:
+        ours, self._unread = self._unread, None
+        now = settings.MIDDLEWARE
+        if now is ours or not (now is ours.written or isinstance(now, _Paths)):
+            return
+        if not self._last_attempt:
+            raise _PutBack
+        warnings.warn(
+            "Other handlers changed settings.MIDDLEWARE each time this one loaded it. It runs Django's middlewares"
+            " in a thread.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
 
     def adapt_method_mode(self, is_async: bool, method: Any, *args: Any, **kwargs: Any) -> Any:
         """Django's; the ``process_view`` of our CSRF middleware goes to the thread only for a check.
 
         A package that wraps the methods of middlewares passes another function: it goes to the thread,
         as every synchronous one does."""
+        if self._unread is not None and kwargs.get("name"):
+            self._before_the_first_middleware()
         if is_async and getattr(method, "__func__", None) is CsrfViewMiddleware.process_view:
             return check_view(method)
         django_s: Any = super()
         return django_s.adapt_method_mode(is_async, method, *args, **kwargs)
+
+
+class ASGIHandler(OurMiddlewares, DjangoASGIHandler):
+    """``ASGIHandler`` of Django; see the module docstring."""
 
     async def run_get_response(self, request: Any) -> Any:
         django_s: Any = super()

@@ -10,7 +10,9 @@ import asyncmy
 from django.db import OperationalError
 
 from asyncopation._django.mysql import MYSQL_SERVER_DATA_SQL
+from asyncopation.drivers import passwords
 from asyncopation.drivers.base import Capabilities, PoolStats
+from asyncopation.drivers.errors import clear_library_frames
 from asyncopation.drivers.mysql.connection import MySQLConnection
 from asyncopation.drivers.mysql.errors import is_disconnect, raise_translated
 from asyncopation.drivers.mysql.kill import Killer
@@ -34,6 +36,7 @@ class MySQLDriver:
         self._server_data: MySQLServerData | None = None
         self._waiting = 0
         self._killer: Killer | None = None  # with ASYNCOPATION["kill_on_cancel"], while open
+        self._password: passwords.PasswordFunction | None = None  # of the pool, while open
 
     @classmethod
     def from_settings(
@@ -65,29 +68,66 @@ class MySQLDriver:
         ``init_command`` and the isolation level apply - makes bad credentials or an unknown
         database fail at once with Django's exception. It runs Django's ``mysql_server_data``
         ``SELECT`` once; the result (frozen) and ``Capabilities`` come from it, and the pool's
-        ``init_command`` depends on it (ADR-0003 Decision 2). A failing probe
-        leaves nothing open; asyncmy gives no handle on a pool whose initial connections fail
-        part way (``min_size`` > 1), so those sockets wait for garbage collection.
+        ``init_command`` depends on it (ADR-0003 Decision 2). A failing probe leaves nothing open.
+        The pool is created empty and its initial connections are filled after creation, so a
+        failing or cancelled initial connection closes the ones already opened.
         """
         if self._pool is not None:
             return
         config = self._config
-        data = await self._probe()
+        password = self._password_function()
+        data = await self._probe(password)
         server_version = data.server_version  # parsed before any pool exists: it can raise
+        original: BaseException | None = None
+        pool: Any = None
         try:
+            # The arguments, with the password, are in no local variable: an error report shows those.
             pool = await asyncmy.create_pool(
-                **config.pool_kwargs, **config.pooled_kwargs(sql_auto_is_null=data.sql_auto_is_null)
+                **{**config.pool_kwargs, "minsize": 0},
+                **_with_password(
+                    config.pooled_kwargs(sql_auto_is_null=data.sql_auto_is_null), password
+                ),
             )
+            await _fill_pool(pool, config.pool_kwargs["minsize"])
         except Exception as exc:
-            raise_translated(exc)
+            clear_library_frames(exc, "asyncmy")
+            if pool is not None:
+                await _close_pool(pool)
+            original = passwords.password_error(exc)
+            if original is None:
+                raise_translated(exc)
+        except BaseException as exc:
+            clear_library_frames(exc, "asyncmy")
+            if pool is not None:
+                await _close_pool(pool)
+            raise
+        if original is not None:
+            if passwords.is_generated_timeout(original):
+                try:
+                    raise OperationalError(
+                        f"timed out after {config.acquire_timeout}s opening the connections of "
+                        f"{config.alias!r}"
+                    ) from original
+                finally:
+                    del original
+            try:
+                passwords.raise_password_error(original)
+            finally:
+                del original
         self._pool = pool
+        self._password = password
         # One turn per connection the pool may have, in the order of the requests. asyncmy's pool gives a returned
         # connection to whoever asks next, even when others have waited longer (#115). With a turn a borrow never
         # waits there for a returned connection: one is free, or there is room to open one. It can wait there while
         # another borrow opens a connection.
         self._turns = asyncio.Semaphore(config.pool_kwargs["maxsize"])
         if config.kill_on_cancel:
-            self._killer = Killer(config, is_mariadb=data.is_mariadb)
+            self._killer = Killer(
+                # A function of its own: it is needed until the last borrow has ended, after the pool's is stopped.
+                config,
+                is_mariadb=data.is_mariadb,
+                password=self._password_function(),
+            )
             self._killer.start()
         self._server_data = data
         self._capabilities = Capabilities(
@@ -110,10 +150,13 @@ class MySQLDriver:
         turns, self._turns = self._turns, None
         self._capabilities = None  # known only while open
         self._server_data = None
+        password, self._password = self._password, None
         if pool is None:
             return
         try:
             pool.close()
+            if password is not None:
+                password.stop()  # it runs under the lock of the pool, which could not close
             # Borrows waiting for a turn raise "the pool is closed" now, as with psycopg_pool: each passes this one
             # on. It is one turn too many, which is safe because the pool lends nothing any more.
             turns.release()
@@ -166,19 +209,53 @@ class MySQLDriver:
             "queued" if kill else "not queued now",
         )
 
-    async def _probe(self) -> MySQLServerData:
+    def _password_function(self) -> passwords.PasswordFunction | None:
+        """A caller of the project's function: one for each opened pool, and one for its KILLs."""
+        config = self._config
+        if config.password_function is None:
+            return None
+        return passwords.PasswordFunction(
+            config.alias,
+            config.password_function,
+            config.acquire_timeout,
+            remember=False,
+            encoding="latin1",
+        )
+
+    async def _probe(self, password: passwords.PasswordFunction | None) -> MySQLServerData:
         """First, direct connection: runs Django's ``mysql_server_data`` ``SELECT`` once."""
+        original: BaseException | None = None
+        data: MySQLServerData | None = None
         try:
-            raw = await asyncmy.connect(**self._config.conn_kwargs)
+            raw = await asyncmy.connect(**_with_password(self._config.conn_kwargs, password))
             try:
                 async with raw.cursor() as cursor:
                     await cursor.execute(MYSQL_SERVER_DATA_SQL)
                     row = await cursor.fetchone()
             finally:
                 await raw.ensure_closed()
-            return MySQLServerData.from_row(row)
+            data = MySQLServerData.from_row(row)
         except Exception as exc:
-            raise_translated(exc)
+            clear_library_frames(exc, "asyncmy")
+            original = passwords.password_error(exc)
+            if original is None:
+                raise_translated(exc)
+        except BaseException as exc:
+            clear_library_frames(exc, "asyncmy")
+            raise
+        if original is not None:
+            try:
+                passwords.raise_password_error(original)
+            finally:
+                del original
+        assert data is not None
+        return data
+
+
+def _with_password(
+    kwargs: dict[str, Any], password: passwords.PasswordFunction | None
+) -> dict[str, Any]:
+    return kwargs if password is None else {**kwargs, "password_creator": password}
 
 
 class _Borrow:
@@ -214,15 +291,25 @@ class _Borrow:
                 await turns.acquire()
                 try:
                     raw = await self._acquire(pool, config.health_checks, driver._killer)
-                except BaseException:
+                except BaseException as exc:
                     turns.release()
+                    clear_library_frames(exc, "asyncmy")  # auth.py has the password in variables
                     raise
         except TimeoutError as exc:
             if deadline.expired():
-                raise OperationalError(
-                    f"timed out after {config.acquire_timeout}s waiting for a connection of "
-                    f"{config.alias!r}"
-                ) from exc
+                cause = passwords.interrupted_call(exc)
+                try:
+                    if cause is None:
+                        raise OperationalError(
+                            f"timed out after {config.acquire_timeout}s waiting for a connection "
+                            f"of {config.alias!r}"
+                        ) from exc
+                    raise OperationalError(
+                        f"timed out after {config.acquire_timeout}s waiting for a connection of "
+                        f"{config.alias!r}"
+                    ) from cause
+                finally:
+                    del cause, exc
             raise
         except Exception as exc:
             _raise_acquire_error(exc, config.alias)
@@ -275,6 +362,7 @@ class _Borrow:
 
 def _raise_acquire_error(exc: Exception, alias: str) -> NoReturn:
     try:
+        passwords.raise_carried(exc)
         if isinstance(exc, RuntimeError) and "closing pool" in str(exc):
             # asyncmy: the pool is closing (a close() raced this acquire); psycopg_pool's
             # `PoolClosed` is an OperationalError too.
@@ -282,6 +370,66 @@ def _raise_acquire_error(exc: Exception, alias: str) -> NoReturn:
         raise_translated(exc)
     finally:
         del exc  # no reference cycle through its traceback (see `raise_as`)
+
+
+async def _fill_pool(pool: Any, min_size: int) -> None:
+    """Fill ``min_size`` connections of a pool created with ``minsize=0``.
+
+    Creating a pool with a non-zero ``minsize`` loses the pool handle when a later initial
+    connection fails inside ``asyncmy.create_pool``; filling it here leaves the handle for
+    ``_close_pool`` to close the connections that were already opened.
+    """
+    if not min_size:
+        return
+    pool._minsize = min_size
+    async with pool.cond:
+        await pool.fill_free_pool(False)
+
+
+async def _close_pool(pool: Any) -> None:
+    """Close a pool whose open failed during warm-up, including the connections already opened.
+
+    The drain is bounded by ``_CLOSE_TIMEOUT`` and shielded from cancellation, because asyncmy's
+    ``wait_closed()`` stops after the connection it is draining when cancelled and leaves the rest
+    of the unpublished pool open. Past the bound (or cancellation), the remaining connections are
+    closed abruptly without waiting for a TLS close_notify.
+    """
+    pool.close()
+    closing = asyncio.ensure_future(pool.wait_closed())
+    cancelled: list[asyncio.CancelledError] = []
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _CLOSE_TIMEOUT
+    while not closing.done():
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            closing.cancel()
+            break
+        try:
+            await asyncio.wait_for(asyncio.shield(closing), timeout=remaining)
+        except TimeoutError:
+            closing.cancel()
+            break
+        except asyncio.CancelledError as exc:
+            cancelled.append(exc)
+        except Exception:
+            break
+    while not closing.done():
+        try:
+            await asyncio.wait({closing})
+        except asyncio.CancelledError as exc:
+            cancelled.append(exc)
+        except Exception:
+            break
+    if not closing.cancelled():
+        closing.exception()  # consume it; the open's own failure is what gets raised
+    for name in ("_free", "_used"):
+        connections = getattr(pool, name, None)
+        if connections is None:
+            continue
+        while connections:
+            connections.pop().close()
+    if cancelled:
+        raise cancelled[-1]
 
 
 async def _drop(pool: Any, raw: Any) -> None:

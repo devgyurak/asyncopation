@@ -36,6 +36,7 @@ review in one sitting. Each step names its gate; do not move on until the gate p
 - The edit hook runs guards + ruff on every file you touch; fix what it reports immediately.
 - Gate: `make check` passes and `make test-int` passes on PostgreSQL. Run MySQL/MariaDB
   (`make test-int ASYNCOPATION_DB=mysql`) when drivers, types or SQL differ per backend.
+  Oracle runs in CI (locally: the `test-db` skill).
 
 ## 5. Refactor
 - Remove duplication, keep ports structurally close to upstream, update docstrings (English).

@@ -8,7 +8,7 @@ license = "BSD-3-Clause"
 # The licences of the code adapted from Django and asyncmy (and PyMySQL) require their text in every
 # distribution.
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
-keywords = ["django", "orm", "async", "asyncio", "asgi", "postgresql", "psycopg", "mysql", "mariadb", "asyncmy"]
+keywords = ["django", "orm", "async", "asyncio", "asgi", "postgresql", "psycopg", "mysql", "mariadb", "asyncmy", "oracle"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
@@ -34,14 +34,16 @@ Issues = "https://github.com/devgyurak/asyncopation/issues"
 Changelog = "https://github.com/devgyurak/asyncopation/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
-postgresql = ["psycopg[pool]>=3.3"]
+postgresql = ["psycopg[pool]>=3.3", "psycopg-pool>=3.3"]
 mysql = ["asyncmy>=0.3.0,<0.4", "cryptography>=44"]
+oracle = ["oracledb>=26.2,<26.3"]
 
 [dependency-groups]
 dev = [
     "psycopg[binary,pool]>=3.3",
     "asyncmy>=0.3.0,<0.4",
     "cryptography>=44",
+    "oracledb>=26.2,<26.3",
     "pytest>=9.0",
     "pytest-asyncio>=1.5",
     "pytest-django>=4.14",
@@ -154,6 +156,7 @@ type = "layers"
 layers = [
     "asyncopation.apps | asyncopation.asgi",
     "asyncopation.testing",
+    "asyncopation.auth | asyncopation.sessions",
     "asyncopation.query",
     "asyncopation.relations",
     "asyncopation.deletion | asyncopation.writes",
@@ -172,15 +175,27 @@ source_modules = ["asyncopation.compile"]
 forbidden_modules = ["asyncopation.drivers", "asyncopation.connection", "asyncopation.transaction"]
 
 [[tool.importlinter.contracts]]
-name = "postgresql and mysql drivers are independent"
+name = "the drivers are independent"
 type = "independence"
-modules = ["asyncopation.drivers.postgresql", "asyncopation.drivers.mysql"]
+modules = ["asyncopation.drivers.postgresql", "asyncopation.drivers.mysql", "asyncopation.drivers.oracle"]
 
 [[tool.importlinter.contracts]]
-name = "only the ASGI handler sends a call to the thread of the request (ADR-0018)"
+name = "only the ASGI handler, and a new hash of a password, use the thread of the request (ADR-0018, ADR-0026)"
 type = "protected"
 protected_modules = ["asyncopation._django.threads"]
-allowed_importers = ["asyncopation._django.handler", "asyncopation._django.middleware"]
+allowed_importers = ["asyncopation._django.handler", "asyncopation._django.middleware", "asyncopation._django.passwords"]
+
+[[tool.importlinter.contracts]]
+name = "only the authentication backend hashes passwords, in a thread (ADR-0026)"
+type = "protected"
+protected_modules = ["asyncopation._django.passwords"]
+allowed_importers = ["asyncopation.auth.backends"]
+
+[[tool.importlinter.contracts]]
+name = "only the Oracle driver prepares statements with Django's Oracle cursor (ADR-0024)"
+type = "protected"
+protected_modules = ["asyncopation._django.oracle_params"]
+allowed_importers = ["asyncopation.drivers.oracle"]
 
 [[tool.importlinter.contracts]]
 name = "public errors import nothing (import asyncopation stays light)"

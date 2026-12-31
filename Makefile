@@ -58,7 +58,7 @@ hooks-install: ## Install git pre-commit hooks
 	uvx pre-commit install
 
 # ------------------------------------------------------------------ databases
-.PHONY: db-up db-down db-reset db-psql db-mysql proxy-up proxysql-up
+.PHONY: db-up db-down db-reset db-psql db-mysql proxy-up proxysql-up oracle-up
 db-up: ## Start test databases (SERVICES="postgres mysql mariadb")
 	docker compose up -d --wait $(SERVICES)
 
@@ -68,8 +68,11 @@ proxy-up: ## Start postgres + PgBouncer in session (25433) and transaction (2543
 proxysql-up: ## Start mysql and mariadb with ProxySQL in front of each (23316, 23317)
 	docker compose --profile proxy up -d --wait mysql mariadb proxysql-mysql proxysql-mariadb
 
+oracle-up: ## Start Oracle Database Free (21530; needs 7 GB of disk and 2 GB of memory)
+	docker compose --profile oracle up -d --wait oracle
+
 db-down: ## Stop test databases and proxies (data is on tmpfs and is discarded)
-	docker compose --profile proxy down
+	docker compose --profile proxy --profile oracle down
 
 db-reset: db-down db-up ## Recreate test databases
 
@@ -109,6 +112,13 @@ test-unit: ## Unit tests (no DB)
 
 test-int: ## Integration tests on $ASYNCOPATION_DB (needs db-up)
 	uv run pytest tests/integration $(PYTEST_ARGS)
+
+# CI gives the two halves to two jobs: ORACLE_WRITES, and ORACLE_REST for everything else.
+ORACLE_WRITES = tests/integration/deletion tests/integration/engine tests/integration/writes
+ORACLE_REST = tests/integration $(addprefix --ignore=,$(ORACLE_WRITES))
+ORACLE_TESTS = tests/integration
+test-oracle: ## Integration tests on Oracle (needs oracle-up; about 40 minutes)
+	ASYNCOPATION_DB=oracle uv run pytest $(ORACLE_TESTS) $(PYTEST_ARGS)
 
 test-int-all: ## Integration tests on postgresql, mysql and mariadb
 	$(MAKE) test-int ASYNCOPATION_DB=postgresql

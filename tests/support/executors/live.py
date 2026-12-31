@@ -18,6 +18,7 @@ import pytest
 from asyncopation.drivers.base import PoolStats
 from harness.settings import PROXY
 from tests.support.aio import wait_until
+from tests.support.bare_select import SELECT_1, SELECT_2
 from tests.support.executors.ops import in_gather_child, in_taskgroup_child, raised_by
 from tests.support.live_backend import (
     SESSIONS_SETTLE_WITHIN,
@@ -231,8 +232,8 @@ async def child_queries_inside_transaction(*, taskgroup: bool) -> ChildInPin:
         client = pinned_client(ex)
         pid = await backend_id(ex)
         await ex.begin()
-        await ex.fetch_all("SELECT 1", None)
-        error = await raised_by(run(ex.fetch_all("SELECT 2", None)))
+        await ex.fetch_all(SELECT_1, None)
+        error = await raised_by(run(ex.fetch_all(SELECT_2, None)))
         inside = await in_open_transaction(ex)
         rollback_error = await raised_by(ex.rollback())
         after = await in_open_transaction(ex)
@@ -257,7 +258,7 @@ async def create_task_child_after_exit() -> BaseException | None:
 
     async def late() -> None:
         await release.wait()
-        await _executors().current_executor(ALIAS).fetch_all("SELECT 1", None)
+        await _executors().current_executor(ALIAS).fetch_all(SELECT_1, None)
 
     async with _executors().pin(ALIAS):
         task = asyncio.create_task(late())
@@ -298,7 +299,7 @@ async def deadline_inside_transaction(*, stream: bool = False) -> BrokenByDeadli
         except TimeoutError:
             timed_out = True
         broken = ex.broken
-        next_error = await raised_by(ex.fetch_all("SELECT 1", None))
+        next_error = await raised_by(ex.fetch_all(SELECT_1, None))
         rollback_error = await raised_by(ex.rollback())
     ended = await backend_ends(pid)
     pool = await settled_pool()
@@ -323,7 +324,7 @@ async def deadline_outside_transaction() -> OutsideTransaction:
                 await ex.fetch_all(slow_sql(), None)
         except TimeoutError:
             timed_out = True
-        next_error = await raised_by(ex.fetch_all("SELECT 1", None))
+        next_error = await raised_by(ex.fetch_all(SELECT_1, None))
         return OutsideTransaction(timed_out, next_error, ex.broken)
 
 
@@ -387,7 +388,7 @@ async def _one_waiter() -> bool:
 
 async def _settled_outcome(waiter: asyncio.Task[Any], in_flight_after_cancel: int) -> Waiter:
     pool = await settled_pool()
-    fresh = await _executors().BorrowedExecutor(ALIAS).fetch_all("SELECT 1", None)
+    fresh = await _executors().BorrowedExecutor(ALIAS).fetch_all(SELECT_1, None)
     return Waiter(
         waiter.cancelled(),
         in_flight_after_cancel,
@@ -400,7 +401,7 @@ async def _settled_outcome(waiter: asyncio.Task[Any], in_flight_after_cancel: in
 async def cancel_while_waiting_for_a_connection() -> Waiter:
     """The pool (size 1) is held by a stream; a waiting borrower is cancelled in `getconn`."""
     holder, _chunks = await _hold_the_only_connection()
-    waiter = asyncio.create_task(_executors().BorrowedExecutor(ALIAS).fetch_all("SELECT 1", None))
+    waiter = asyncio.create_task(_executors().BorrowedExecutor(ALIAS).fetch_all(SELECT_1, None))
     await wait_until(_one_waiter)
     waiter.cancel()
     await asyncio.wait([waiter])
@@ -431,7 +432,7 @@ async def cancel_racing_the_release(delay: float, *, cancel_first: bool) -> Wait
     """Release the connection a borrower waits for and cancel that borrower at about the same
     moment (`delay` seconds apart, or the cancel first)."""
     holder, _chunks = await _hold_the_only_connection()
-    waiter = asyncio.create_task(_executors().BorrowedExecutor(ALIAS).fetch_all("SELECT 1", None))
+    waiter = asyncio.create_task(_executors().BorrowedExecutor(ALIAS).fetch_all(SELECT_1, None))
     await wait_until(_one_waiter)
     if cancel_first:
         waiter.cancel()
@@ -471,11 +472,11 @@ async def terminate_pinned_backend(*, second_statement: bool = False) -> Termina
             pid = await backend_id(ex)
             await ex.begin()
             seen["terminated"] = await terminate_backend(pid)
-            seen["next_error"] = await raised_by(ex.fetch_all("SELECT 1", None))
+            seen["next_error"] = await raised_by(ex.fetch_all(SELECT_1, None))
             seen["broken"] = ex.broken
             seen["second_error"] = None
             if second_statement:
-                seen["second_error"] = await raised_by(ex.fetch_all("SELECT 1", None))
+                seen["second_error"] = await raised_by(ex.fetch_all(SELECT_1, None))
             seen["broken_after_second"] = ex.broken
             seen["rollback_error"] = await raised_by(ex.rollback())
 
@@ -525,7 +526,7 @@ async def close_while_a_transaction_is_pinned(
     await ex.begin()
     before = await _proxy_clients_named(sessions) if count_proxy_clients else 0
     close_error = await raised_by(close(timeout=give_up_after))
-    statement_error = await raised_by(ex.fetch_all("SELECT 1", None))
+    statement_error = await raised_by(ex.fetch_all(SELECT_1, None))
     exit_error = await raised_by(pin_cm.__aexit__(None, None, None))
     ended = await backend_ends(pid, within=_ENDS_WITHIN)
     return CloseUnderPin(

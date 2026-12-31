@@ -33,9 +33,23 @@ def real_wrapper_classes() -> tuple[type, ...]:
     """Django's backend-neutral wrapper plus the real wrapper of the tested backend."""
     if VENDOR == "postgresql":
         return (BaseDatabaseWrapper, BaseWrapper)
+    if VENDOR == "oracle":
+        from django.db.backends.oracle.base import DatabaseWrapper as OracleWrapper
+
+        return (BaseDatabaseWrapper, OracleWrapper)
     from django.db.backends.mysql.base import DatabaseWrapper
 
     return (BaseDatabaseWrapper, DatabaseWrapper)
+
+
+def compile_wrapper_classes() -> tuple[type, ...]:
+    """The mixin that refuses a connection, and the compile-only wrappers that could override it."""
+    classes = (CompileOnlyMixin, PostgreSQLCompileWrapper, MySQLCompileWrapper)
+    if VENDOR == "oracle":
+        from asyncopation.compile.oracle import OracleCompileWrapper  # imports oracledb
+
+        return (*classes, OracleCompileWrapper)
+    return classes
 
 
 @dataclass
@@ -58,7 +72,7 @@ def count_sync_connection_attempts() -> Generator[AttemptCounter]:
                 stack.enter_context(
                     mock.patch.object(owner, name, _tripwire(counter, name), create=True)
                 )
-        for owner in (CompileOnlyMixin, PostgreSQLCompileWrapper, MySQLCompileWrapper):
+        for owner in compile_wrapper_classes():
             for name in _MIXIN_METHODS:
                 stack.enter_context(
                     mock.patch.object(

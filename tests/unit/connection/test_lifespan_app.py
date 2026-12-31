@@ -4,8 +4,11 @@ import pytest
 
 from asyncopation.connection import configure
 from asyncopation.connection.asgi import LifespanApp
+from asyncopation.connection.lifecycle import setup
 from tests.support.lifecycle.asgi import FakeApp, call_with_scope, run_lifespan
+from tests.support.lifecycle.helpers import failing
 from tests.support.lifecycle.logs import capture_logs, exception_logs
+from tests.support.passwords import RecordingPassword, marked_exception, marked_password_error
 
 
 async def test_startup_opens_the_drivers_and_reports_complete(configured):
@@ -43,6 +46,70 @@ async def test_failed_startup_reports_startup_failed_with_the_message(configured
     run = await run_lifespan(app)
     # then
     assert "boom: open" in run.sent[0]["message"]
+
+
+async def test_failed_startup_sanitizes_a_password_function_error(configured):
+    # given
+    configured.script.fail_open_error = await marked_password_error("token-secret-value")
+    app = LifespanApp(FakeApp())
+    # when
+    run = await run_lifespan(app)
+    # then
+    message = run.sent[0]["message"]
+    assert run.types == ["lifespan.startup.failed"]
+    assert "the password function failed with ValueError" in message
+    assert "token-secret-value" not in message
+
+
+async def test_failed_startup_from_a_provider_cancellation_refuses_startup(configured):
+    # given
+    import asyncio
+
+    from django.db import OperationalError
+
+    original = await marked_exception(asyncio.CancelledError("token-secret-cancelled"))
+    wrapped = OperationalError("the password function failed with CancelledError")
+    wrapped.__cause__ = original
+    configured.script.fail_open_error = wrapped
+    app = LifespanApp(FakeApp())
+    # when
+    run = await run_lifespan(app)
+    # then
+    assert run.types == ["lifespan.startup.failed"]
+    message = run.sent[0]["message"]
+    assert "the password function failed with CancelledError" in message
+    assert "token-secret-cancelled" not in message
+
+
+async def test_failed_startup_with_a_named_password_timeout_reports_its_class(configured):
+    # given
+    from django.db import OperationalError
+
+    from asyncopation.drivers.passwords import PasswordFunction
+
+    timeout = PasswordFunction("default", RecordingPassword("pw"), 1.0).timeout_error()
+    timeout.__cause__ = None
+    wrapped = OperationalError("pool timeout")
+    wrapped.__cause__ = timeout
+    configured.script.fail_open_error = wrapped
+    app = LifespanApp(FakeApp())
+    # when
+    run = await run_lifespan(app)
+    # then
+    message = run.sent[0]["message"]
+    assert "the password function failed with TimeoutError" in message
+    assert "pool timeout" not in message
+
+
+async def test_direct_setup_still_raises_the_password_error_itself(configured):
+    # given
+    expected = await marked_password_error("token-secret-value")
+    configured.script.fail_open_error = expected
+    # when
+    error = await failing(setup(), ValueError)
+    # then
+    assert error is expected
+    assert "token-secret-value" in str(error)
 
 
 async def test_failed_startup_leaves_no_entries(configured):

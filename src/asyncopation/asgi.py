@@ -19,5 +19,8 @@ def get_asgi_application() -> ASGIHandler:
     setup(set_prefix=False)
     # Needs the settings, and Django's middlewares need the apps.
     from asyncopation._django.handler import ASGIHandler
+    from asyncopation.connection import password_logs, registry
 
+    # Again: an app after ours may have replaced the log record factory since `configure()`.
+    password_logs.install_for(config.settings_dict for config in registry.configs().values())
     return ASGIHandler()

@@ -7,7 +7,7 @@ async view. What the frameworks do on their own (pagination, generic views, savi
 
 It builds the same small API with each: list books, read one, and add one with an API key. The code is the project in
 [`examples/api_frameworks`](../../examples/api_frameworks/README.md), tested with django-modern-rest 0.17, django-ninja 1.8, django-bolt 0.14 and adrf 0.1.14 (Django
-REST framework 3.18) on PostgreSQL, MySQL and MariaDB.
+REST framework 3.18) on PostgreSQL, MySQL, MariaDB and Oracle.
 
 | | `await ....alist()` in your view | Its automatic features | A request of this page goes to a thread |
 |---|---|---|---|
@@ -17,7 +17,7 @@ REST framework 3.18) on PostgreSQL, MySQL and MariaDB.
 | adrf | works | generic views and viewsets with the adapter below | 3 times: the start of the view with authentication, permissions and throttles (async ones come back to the loop), the rendering, closing the response; up to 2 more in a viewset |
 
 No request of this page opens a connection of Django's; the tests check that. The numbers are for successful requests with the ASGI handler of the
-[setup](setup.md#configure) and asgiref 3.13 or 3.14. Django logs a 4xx response in one more.
+[setup](setup.md#configure) and asgiref 3.13 or 3.14. For a 4xx response it is one time more, because Django logs it in a thread.
 
 ## What they share
 
@@ -393,7 +393,7 @@ async def create_book(user=Depends(current_user), *, data: BookIn) -> BookOut:  
   a relation that is missing with Django's ORM in a thread, for a `Serializer` once per row. The response does not show it. The pagination adapter loads what a `Serializer`
   reads (as in bolt itself, not together with `only()`, `defer()` or `union()`); for a nested `Struct` it raises `FieldFetchBlocked`.
 - `APIKeyAuthentication` takes a fixed set of keys, so the example has a dependency that asks the database. `JWTAuthentication` checks the token without a query, but
-  `request.user` and `await request.auser()` read the user with Django's ORM; for `auser()`, override `get_user()` in a subclass.
+  `request.user` and `await request.auser()` read the user with Django's ORM; for `auser()`, override `get_user()` in a subclass. It does not ask the [authentication backend](authentication.md).
 
 ## adrf
 
@@ -573,5 +573,5 @@ urlpatterns = [
 - **Checks that query are not covered by the adapter.** A `UniqueValidator`, which a `ModelSerializer` adds for every unique field, and a field for a related
   object query in `is_valid()`: on Django's connection in a generic view, and with a `SynchronousOnlyOperation` in a view of your own. Remove the validator and handle the
   `IntegrityError` of the insert, as `AuthorSerializer` does; you need that for concurrent requests anyway.
-- REST framework's default authentication classes, session and basic, read the user with Django's ORM. The example turns them off in
+- REST framework's default authentication classes, session and basic, read the user with synchronous code and Django's ORM, whatever the [authentication backend](authentication.md). The example turns them off in
   `REST_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"]`.

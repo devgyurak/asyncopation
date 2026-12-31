@@ -21,6 +21,8 @@
 - Amended: 2026-12-22 (#7, PR #109) - Decision 8 (the `kill_on_cancel` key and its one connection outside the pool); design approved by: maintainer (@devgyurak), 2026-12-01 (issue #7b design session), this text on 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE (architect review 2026-12-23, one change applied)
 - Amended: 2026-12-25 (#8, PR #116) - Decision 8 (the pool sizing defaults `min_size=1`, `max_size=10` are no longer provisional; `max_size` from the measurement of 5, 10 and 20 connections in `docs/benchmarks.md`, `min_size` was not measured); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
 - Amended: 2026-12-25 (#115, PR #128) - Decision 8 (MySQL/MariaDB: borrows that wait because the pool is exhausted are served in the order they asked, through a semaphore in front of asyncmy's pool; `driver.close()` ends them at once) and Validation; direction approved by: maintainer (@devgyurak), 2026-12-25, this text on 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
+- Amended: 2026-12-27 (#157, PR #164) - Decision 6 (what a cancel does to an Oracle connection) and Decision 8 (the pool of the Oracle driver); approved by: maintainer (@devgyurak), 2026-12-27, as far as ADR-0024 (PR #162) decides it; the question after a cancel (Decision 6) and what `waiting` and `in_use` count (Decision 8): maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #165); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
+- Amended: 2026-12-29 (#160, PR #174) - Decision 8 (`DATABASES[alias]["ASYNCOPATION"]["password"]` and `["engine"]` on every driver; PostgreSQL accepts only those two keys there and keeps its pool in `OPTIONS["pool"]`; the password function wins over `PASSWORD` and over a password in `OPTIONS`; no configuration `repr()` or log shows the password); approved by: maintainer (@devgyurak), 2026-12-29 in the PR #174 review, with [ADR-0027](0027-changing-database-passwords.md); architect verdict: APPROVE (architect review 2026-12-30, no change)
 
 ## Context
 Django's connections are thread-local (plan §1.3). Asyncopation replaces them with
@@ -259,6 +261,10 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
       outside a transaction where users reach it, including #19's raw `pin()` block around
       `async_atomic` (ADR-0011 Decisions 4 and 10): one behaviour on both backends (executor
       detection with one error, or a discard on cancel everywhere) is then that change's decision.*
+   *Amended 2026-12-27 (#157, PR #164), Oracle ([ADR-0024](0024-oracle-driver.md) Decision 7): inside a transaction a cancelled call always
+   discards the connection. Outside one the driver keeps it when the server answered the break, or the call had already ended, and a
+   ROLLBACK and a query for a fresh number succeeded, all within 0.5 s; otherwise it discards it. So after a cancelled autocommit statement in a `pin()` the connection may be
+   usable, as on PostgreSQL, or gone, as on MySQL. A cancelled autocommit write that waited for a lock may still be written.*
 7. **Streams (`aiterator`).** Streams are closed with `async with` or `aclose()`. Inside a
    transaction they use the pinned connection, so another query while a stream is open raises
    (rule 3) - a documented usability cost, chosen for identical behaviour on PostgreSQL and
@@ -398,6 +404,11 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    read path of #6*; *Amended 2026-12-25 (#8, PR #116): no longer provisional. `max_size` was chosen from the measurement of 5, 10 and 20 in
    `docs/benchmarks.md`, "Pool size", on a busy machine: 20 gave little more throughput for twice the connections. `min_size=1` was not
    measured and is kept*).
+   *Amended 2026-12-29 (#160, PR #174, ADR-0027): `DATABASES[alias]["ASYNCOPATION"]` holds `password` (an async
+   function called for every new connection; it wins over `PASSWORD` and a password in `OPTIONS`) and
+   `engine` (the canonical engine beside a project backend in `ENGINE`) on every driver. PostgreSQL
+   takes only those two keys there; its pool stays in `OPTIONS["pool"]`. Configurations and logs do not
+   show the password. Approved by the maintainer with ADR-0027.*
    *Amended 2026-11-24 (#2, PR #46) - implementation note:* the PostgreSQL driver reuses
    `DATABASES[alias]["OPTIONS"]["pool"]`: `OPTIONS["pool"]` accepts `None`, `True`, `False` or any
    mapping of `psycopg_pool` `AsyncConnectionPool` keyword arguments (`min_size`, `max_size`,
@@ -455,7 +466,7 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    `DATABASES[alias]["ASYNCOPATION"]["pool"]`, a top-level key Django ignores: `min_size`,
    `max_size`, `timeout`, `max_waiting`, `max_idle` (asyncmy `minsize`, `maxsize`,
    `pool_recycle`: whole seconds, an integer >= 1; asyncmy replaces a connection idle that long,
-   which is not a total lifetime like PostgreSQL's `max_lifetime`); PostgreSQL rejects the key; unknown keys, bad types and `min_size > max_size` raise `ImproperlyConfigured`.
+   which is not a total lifetime like PostgreSQL's `max_lifetime`); PostgreSQL rejects `pool` there (*amended 2026-12-29 (#160, PR #174, ADR-0027): `ASYNCOPATION` takes only `password` and `engine` on PostgreSQL*); unknown keys, bad types and `min_size > max_size` raise `ImproperlyConfigured`.
    `OPTIONS` itself is validated against `asyncmy.connect`'s signature (unknown keys, such as
    mysqlclient-only ones, raise `ImproperlyConfigured`; `stmt_cache_size > 0` is rejected because
    asyncmy's prepared-statement path ignores `conv`). `driver.close()` is `pool.close()`, the end of the waiting
@@ -468,6 +479,13 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    pools; `max_idle` maps to `pool_recycle`); with `CONN_HEALTH_CHECKS` true a borrowed connection is
    checked with `ping(reconnect=False)` and a failed one is discarded and replaced by another acquire within the same
    timeout. Sizing defaults are the same as on PostgreSQL (*Amended 2026-12-25 (#8, PR #116): decided, see above*).
+   *Amended 2026-12-27 (#157, PR #164) - implementation note, Oracle:* the driver has a pool of its own
+   (`drivers/oracle/pool.py`), because python-oracledb's has no way to drop a connection at once ([ADR-0024](0024-oracle-driver.md) Decision 6). Its
+   options are those of MySQL in the same place, `DATABASES[alias]["ASYNCOPATION"]["pool"]`, with the same defaults and checks
+   (`drivers/pool_options.py`). `OPTIONS["pool"]` is Django's own and does nothing here. Borrows get their turn in the order they asked, from an
+   `asyncio.Semaphore(max_size)`; the connection that came back last is lent first; one that was idle longer than `max_idle` is replaced at a
+   borrow. A borrow that finds none idle opens one itself, within its `timeout`. `CONN_HEALTH_CHECKS` pings at each borrow. `PoolStats.waiting`
+   counts the acquires in progress, as on MySQL, and `in_use` also the connections that are being opened or checked.
 9. **Sync code in the same request.** Sync receivers called directly from our coroutines raise
    `SynchronousOnlyOperation`. Code run in a thread (`Signal.asend` sync receivers, user
    `sync_to_async`) uses Django's own sync connection: it is not part of the `async_atomic`

@@ -38,14 +38,15 @@ inside an open block Asyncopation checks Django's connection to the same databas
 | `await asave(obj)`, `await Tag.aobjects.acreate(...)`, `await adelete(obj)` | part of the block |
 | `await obj.asave()`, `await Tag.objects.acreate(...)`, `await obj.adelete()`, `await book.tags.aadd(tag)` | raises `TransactionEscapeError`, nothing is written |
 | `Book.objects.select_for_update()` run by Django | raises `TransactionEscapeError` |
-| `await Tag.objects.aget(...)`, `await request.auser()` | runs with a `TransactionEscapeWarning`: it does not see what the block wrote |
+| `await Tag.objects.aget(...)`, `await request.auser()` without the [backend of Asyncopation](authentication.md) | runs with a `TransactionEscapeWarning`: it does not see what the block wrote |
 
 - **`sync_to_async` helpers, synchronous signal receivers and third-party code** are checked as well, in child tasks of the
   block too, and no longer once the block has ended.
 - **Not checked**, so still able to leave the block silently: code that does not carry the context (`loop.run_in_executor()`, a
   `threading.Thread` you start), `cursor.callproc()` and the driver's own cursor, a connection Django opened before
   `asyncopation`'s app was ready, and another alias of the same database.
-- **Some calls write only at times.** `request.auser()` renews a session after a change of `SECRET_KEY`, a read of the
+- **Some calls write only at times.** `request.auser()` renews a session after a change of `SECRET_KEY` (on the block's connection with the
+  [session engine of Asyncopation](sessions.md)), a read of the
   database cache deletes expired entries, `ContentType.objects.get_for_model()` inserts a missing row. Call them
   before the block, or allow them.
 - **The transactions of Asyncopation's own methods count**: `adelete()`, `aget_or_create()` and `aupdate_or_create()` open one, so a

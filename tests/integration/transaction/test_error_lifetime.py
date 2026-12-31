@@ -4,6 +4,7 @@ the cyclic GC runs (ADR-0003 Decision 4). Live, because the translation is the d
 import pytest
 from django.db import DatabaseError, IntegrityError, OperationalError
 
+from tests.support.backends import NOT_ON_ORACLE, ORACLE_ONLY
 from tests.support.drivers import POSTGRES_ONLY
 from tests.support.error_lifetime import error_lifetime
 from tests.support.transaction.live_sql import ScenarioError
@@ -19,15 +20,11 @@ from tests.support.transaction.live_sql import ScenarioError
         pytest.param("evaluate", DatabaseError, id="evaluate"),
         pytest.param("stream-statement", DatabaseError, id="stream-statement"),
         pytest.param("stream-body", ScenarioError, id="stream-body"),
-        pytest.param("stream-read", OperationalError, id="stream-read"),
-        pytest.param("stream-close", OperationalError, id="stream-close"),
         pytest.param(
             "stream-close-after-a-body-error", Exception, id="stream-close-after-a-body-error"
         ),
         pytest.param("atomic", DatabaseError, id="atomic"),
         pytest.param("nested-atomic", IntegrityError, id="nested-atomic"),
-        pytest.param("killed-statement", OperationalError, id="killed-statement"),
-        pytest.param("killed-commit", OperationalError, id="killed-commit"),
         pytest.param("open", OperationalError, id="open"),
         pytest.param(
             "open-several-attempts",
@@ -52,5 +49,27 @@ async def test_a_dropped_database_error_frees_the_caller_s_frames(table, scenari
     lifetime = await error_lifetime(scenario, table)
     # then
     assert issubclass(lifetime.error_type, error_type)
+    assert lifetime.gc_off is True
+    assert lifetime.outlived is False
+
+
+@pytest.mark.parametrize(
+    "error_type",
+    [
+        pytest.param(OperationalError, marks=NOT_ON_ORACLE, id="operational"),
+        # python-oracledb has no class of its own for it
+        pytest.param(DatabaseError, marks=ORACLE_ONLY, id="oracle"),
+    ],
+)
+@pytest.mark.parametrize(
+    "scenario", ["stream-read", "stream-close", "killed-statement", "killed-commit"]
+)
+async def test_the_error_of_a_lost_connection_frees_the_caller_s_frames(
+    table, scenario, error_type
+):
+    # when
+    lifetime = await error_lifetime(scenario, table)
+    # then
+    assert lifetime.error_type is error_type
     assert lifetime.gc_off is True
     assert lifetime.outlived is False

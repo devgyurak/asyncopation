@@ -14,7 +14,7 @@ Codes
     A103  banned blocking / loop-management call, ``__import__`` / ``eval`` / ``exec`` /
           ``compile``, ``__builtins__`` and the introspection attributes ``__globals__`` /
           ``__closure__`` / ``__wrapped__`` / ``__self__`` / ``__import__`` / ``__builtins__``
-    A104  driver library imported outside ``asyncopation.drivers``, including the psycopg names
+    A104  driver library imported outside ``asyncopation.drivers``, including the driver names
           Django's modules re-export (table in ``reexports``: ``psycopg_any``, ``postgresql.base``
           ``Database`` / ``sql`` / ``adapters``, ...), whether imported (``from M import n``) or
           reached as an attribute (``M.n``, ``getattr(M, "n")``) - one ``reexports.verdict`` rule -
@@ -26,6 +26,9 @@ Codes
     A106  ``adapt_method_mode`` (Django's handler wraps a synchronous callable in asgiref's
           ``sync_to_async`` with it) outside ``_django/threads.py`` and, for the override that
           calls Django's own, ``_django/handler.py`` (ADR-0018 Decision 4)
+    A107  Django's functions that hash a password (``acheck_password`` and its relatives, which start a
+          thread, and the synchronous ones, which block the event loop) outside
+          ``_django/passwords.py`` (ADR-0026 Decision 3), imported or as an attribute of any object
     A201  Django import not covered by docs/django-api-ledger.toml
     A202  stale ledger entry (full scans only): an [[internal]] item (not marked ``ported``)
           not imported under ``asyncopation/_django/``, or an [[attribute]] name never accessed
@@ -147,8 +150,20 @@ THREAD_ADAPTER_FILES = {
     "src/asyncopation/_django/handler.py",
 }
 
+# The hash of a password is made in a thread, in one module (ADR-0026 Decision 3).
+PASSWORD_HASHERS = {
+    "acheck_password",
+    "acheck_password_with_timing_attack_mitigation",
+    "check_password",
+    "check_password_with_timing_attack_mitigation",
+    "make_password",
+    "set_password",
+    "verify_password",
+}
+PASSWORD_FILE = "src/asyncopation/_django/passwords.py"
+
 BANNED_METHODS = {"run_until_complete": "the library never drives the event loop"}
-DRIVER_LIBS = ("psycopg", "psycopg_pool", "asyncmy")
+DRIVER_LIBS = ("psycopg", "psycopg_pool", "asyncmy", "oracledb")
 _ASYNC_NODES = (ast.AsyncFunctionDef, ast.Await, ast.AsyncWith, ast.AsyncFor)
 
 
@@ -523,6 +538,18 @@ def check(path: str, source: str, ledger: Ledger | None = None) -> list[Violatio
                     f"`.{THREAD_ADAPTER}` sends a call to a thread; only the ASGI handler does (ADR-0018)",
                 )
             )
+        named = {getattr(node, "attr", None), _const_getattr_name(node)}
+        if isinstance(node, ast.ImportFrom):
+            named |= {a.name for a in node.names}
+        if path != PASSWORD_FILE and (hashed := PASSWORD_HASHERS & named):
+            out.append(
+                Violation(
+                    path,
+                    getattr(node, "lineno", 1),
+                    "A107",
+                    f"`{min(hashed)}` hashes a password; only `_django/passwords.py` does (ADR-0026)",
+                )
+            )
         if isinstance(node, ast.Name) and node.id == "__builtins__":
             out.append(
                 Violation(
@@ -704,10 +731,10 @@ def _driver_violation(
         )
     elif kind == reexports.DRIVER and not in_drivers:
         message = (
-            f"`.{name}` reaches the psycopg driver (the psycopg module itself or a name Django "
+            f"`.{name}` reaches the driver (the driver module itself or a name Django "
             "re-exports from it); it may only be used in asyncopation/drivers/"
             if attribute
-            else f"`{module}` re-exports the psycopg driver ({name}); it may only be used in "
+            else f"`{module}` re-exports the driver ({name}); it may only be used in "
             "asyncopation/drivers/"
         )
     elif kind == reexports.HELPER and path != reexports.ADAPTER_BOUNDARY:

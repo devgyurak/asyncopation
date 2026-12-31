@@ -114,6 +114,8 @@ EXPECTED_COUNTS = {
 PG_EXPECTED_COUNTS = {"PgFieldZoo": 4, "DbDefaultChild": 2}  # harness.pgcatalog, PostgreSQL only
 
 _EPOCH = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
+# A `FloatField` is a NUMBER on Oracle, which ends below 1e126.
+_LARGEST_FLOAT = 1e125 if connection.vendor == "oracle" else 1.7976931348623157e308
 
 
 def _bulk_create[M: models.Model](model: type[M], objs: Iterable[M]) -> list[M]:
@@ -438,7 +440,7 @@ def _field_zoo_rows() -> list[FieldZoo]:
             char="max", text="x" * 5000, uuid=uuid.UUID(int=2**128 - 1),
             **base | {
                 "small": 32767, "integer": 2**31 - 1, "big": 2**63 - 1, "positive": 2**31 - 1,
-                "floating": 1.7976931348623157e308, "decimal": Decimal("99999999999999.999999"),
+                "floating": _LARGEST_FLOAT, "decimal": Decimal("99999999999999.999999"),
                 "boolean": True, "nullable_boolean": True,
                 "datetime": dt.datetime(9999, 12, 31, 23, 59, 59, 999999, tzinfo=dt.UTC),
                 "time": dt.time(23, 59, 59, 999999), "duration": dt.timedelta(days=999_999),
@@ -601,6 +603,9 @@ def _reset_ondelete() -> None:
 def create_database() -> None:
     """Create the configured database if it does not exist (bench/e2e standalone runs)."""
     from django.db import DatabaseError, connection
+
+    if connection.vendor == "oracle":
+        return  # the service is there already, and an ordinary user cannot create one
 
     name = connection.ops.quote_name(connection.settings_dict["NAME"])
     # DatabaseError here means the database already exists.

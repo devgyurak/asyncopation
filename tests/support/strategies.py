@@ -50,7 +50,9 @@ from harness.catalog.models import (
     Restaurant,
     Review,
 )
+from harness.settings import VENDOR
 from tests.support.differential import error_name
+from tests.support.unions import union_part
 
 _FILTERS: dict[str, st.SearchStrategy[Any]] = {
     "published": st.booleans(),
@@ -126,6 +128,16 @@ ANNOTATIONS: dict[str, Callable[[], Expression | F]] = {
         default=Value("short"),
     ),
 }
+
+_WITH_A_VALUE = frozenset({"double_pages", "length"})
+
+
+def _needs_pages_in_the_group(annotations: tuple[str, ...]) -> bool:
+    """Oracle refuses `COUNT(DISTINCT ...)` beside an expression with a value over a column that is not in the GROUP BY by itself
+    (ORA-00979, in Django as well), although the expression is; a plain `COUNT` works. `only()` and `defer()` can leave `pages` out."""
+    chosen = set(annotations)
+    return VENDOR == "oracle" and "n_tags" in chosen and bool(chosen & _WITH_A_VALUE)
+
 
 # Expressions projected by `expression_projection_specs` (fresh per build): arithmetic, casts, date
 # truncation of a nullable column, a function over a join and a JSON key as text. The names are
@@ -221,7 +233,9 @@ def queryset_specs(draw: st.DrawFn) -> QuerySetSpec:
         select_related=select_related,
         window=draw(st.none() | _window()),
         annotations=annotations,
-        deferred=draw(st.none() | _deferrals(select_related)),
+        deferred=None
+        if _needs_pages_in_the_group(annotations)
+        else draw(st.none() | _deferrals(select_related)),
     )
 
 
@@ -361,7 +375,12 @@ ROOTS: dict[RootName, tuple[type[Any], tuple[str, ...], tuple[str, ...]]] = {
         ("-released", "isbn"),
     ),
     "Category": (Category, ("parent", "parent__parent"), ("name", "-parent__name")),
-    "Comment": (Comment, ("content_type",), ("-object_id", "body")),
+    # Oracle does not order by an NCLOB.
+    "Comment": (
+        Comment,
+        ("content_type",),
+        ("-object_id", "created_at" if VENDOR == "oracle" else "body"),
+    ),
     "Place": (Place, ("owner", "restaurant", "owner__publisher"), ("name", "-owner__name")),
     "Restaurant": (
         Restaurant,
@@ -480,6 +499,24 @@ def ordered_by_selected_columns(spec: QuerySetSpec) -> QuerySetSpec:
 def combined_read_queryset_specs() -> st.SearchStrategy[QuerySetSpec]:
     """`read_queryset_specs()` that use a combinator."""
     return read_queryset_specs().filter(lambda spec: spec.combinator is not None)
+
+
+def counts_no_column(spec: QuerySetSpec) -> bool:
+    """Whether `count()` asks for a subquery without a column. Django leaves the aggregates of the rows out of the subquery
+    it counts, and when the rows have nothing else it writes `SELECT FROM ...`: only PostgreSQL takes that."""
+    if spec.projection is None or spec.distinct or spec.combinator or spec.none:
+        return False
+    return all(
+        name in ANNOTATIONS and getattr(ANNOTATIONS[name](), "contains_aggregate", False)
+        for name in spec.projection[1]
+    )
+
+
+def counted_queryset_specs() -> st.SearchStrategy[QuerySetSpec]:
+    """`read_queryset_specs()` that `count()` can count on this database."""
+    return read_queryset_specs().filter(
+        lambda spec: VENDOR == "postgresql" or not counts_no_column(spec)
+    )
 
 
 def get_queryset_specs() -> st.SearchStrategy[QuerySetSpec]:
@@ -668,11 +705,11 @@ def build_queryset(spec: QuerySetSpec) -> QuerySet[Any]:
         operand = _shaped_queryset(
             replace(spec, filters=(("pk__lte", _COMBINED_PK_LIMIT),), excludes=())
         ).order_by()
-        # Django clears the operands' ordering when it combines them (`_combinator_query`), so the
+        # Django clears the ordering of the combined QuerySet (`_combinator_query`), so the
         # compound statement would only follow `Meta.ordering`; with a multi-valued column such as
         # `tags__name` that leaves ties the server breaks differently on every run. Order the
         # combined QuerySet itself, by the selected terms and the pk.
-        qs = getattr(qs, spec.combinator)(operand).order_by(*spec.order_by, "pk")
+        qs = getattr(union_part(qs), spec.combinator)(operand).order_by(*spec.order_by, "pk")
     if spec.window:
         qs = qs[spec.window[0] : spec.window[1]]
     if spec.none:

@@ -8,9 +8,10 @@ Registry state lives in the server process; tests read it through two harness ho
     `ASYNCOPATION_DIAG sessions before-close=<n> after-shutdown=<n>`
     counting its server sessions before `close()` and after `shutdown.complete`
 
-The tag (`server_identity`): on PostgreSQL an `application_name`; on MySQL/MariaDB, which have
+The tag (`server_identity`): on PostgreSQL an `application_name`; on Oracle the name of the program
+(`v$session.program`), which only the administrator may read; on MySQL/MariaDB, which have
 none, a database user created for the one server (`e2e_<epoch>_<hex>`, granted the test database
-only, dropped afterwards). The test account cannot grant privileges (no GRANT OPTION), so the user
+only, dropped afterwards). The test account cannot grant privileges (no GRANT OPTION), so that user
 is created through the container's root account (`ASYNCOPATION_DB_ROOT_PASSWORD`, default the
 docker-compose password).
 """
@@ -151,6 +152,9 @@ def server_identity(db_name: str) -> Generator[ServerIdentity]:
 
     if VENDOR == "postgresql":
         yield ServerIdentity(new_application_name())
+        return
+    if VENDOR == "oracle":
+        yield ServerIdentity(new_e2e_user())  # the name only: nothing is created
         return
     user = new_e2e_user()
     try:  # from before CREATE USER: a failed GRANT must not leave the user behind for an hour

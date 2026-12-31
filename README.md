@@ -9,7 +9,7 @@
 
 **Truly asynchronous execution for the Django ORM**
 
-[Quick start](#quick-start) · [Guide](#guide) · [Moving from Django's async ORM](docs/guide/migration.md) · [API reference](docs/guide/reference.md) · [Korean](README-KO.md)
+[Quick start](#quick-start) · [Guide](#guide) · [Moving from Django's async ORM](docs/guide/migration.md) · [API reference](docs/guide/reference.md) · [Spanish](README-ES.md) · [Korean](README-KO.md) · [Portuguese](README-PT.md)
 
 [![CI](https://github.com/devgyurak/asyncopation/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/devgyurak/asyncopation/actions/workflows/ci.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-4A515B)](pyproject.toml)
@@ -32,7 +32,7 @@
 </div>
 
 Django still builds the SQL. Asyncopation runs it on native async drivers (psycopg 3 for PostgreSQL, asyncmy for MySQL
-and MariaDB) instead of a thread with `sync_to_async`.
+and MariaDB, python-oracledb for Oracle) instead of a thread with `sync_to_async`.
 
 ```python
 books = await Book.aobjects.filter(published=True).alist()  # native async I/O
@@ -41,7 +41,7 @@ await books[0].afetch("author")  # loads the authors of all these books in one q
 
 > [!WARNING]
 > **Status: alpha.** Reading, relations, writing, deleting and transactions work and are tested against
-> Django's own results on PostgreSQL, MySQL and MariaDB. The API may still change. See the [known limitations](docs/guide/migration.md#known-limitations)
+> Django's own results on PostgreSQL, MySQL, MariaDB and Oracle. The API may still change. See the [known limitations](docs/guide/migration.md#known-limitations)
 > and the [plan](docs/design/plan.md).
 
 ## Highlights
@@ -49,7 +49,7 @@ await books[0].afetch("author")  # loads the authors of all these books in one q
 - **Queries that really run at the same time.** Outside a transaction, every query in an `asyncio.gather()`
   gets its own connection from the pool.
 - **The ORM you know.** Models, migrations, managers and QuerySets stay, and results are compared with the synchronous ORM on
-  PostgreSQL, MySQL and MariaDB.
+  PostgreSQL, MySQL, MariaDB and Oracle.
 - **No hidden queries.** A relation you did not load raises. `afetch()` loads it for all objects of the result in one query.
 - **Async transactions.** `async_atomic` has savepoints and `on_commit`, and a write of Django's own that would escape the
   block raises.
@@ -58,9 +58,10 @@ await books[0].afetch("author")  # loads the authors of all these books in one q
 ## Quick start
 
 **1. Install it.** You need Python 3.12+, Django 6.1 (6.1.4 or later), asgiref 3.13+ and an ASGI server.
+The PostgreSQL extra needs `psycopg-pool>=3.3`.
 
 ```bash
-pip install "django-asyncopation[postgresql]"  # or [mysql], for MySQL and MariaDB
+pip install "django-asyncopation[postgresql]"  # or [mysql], for MySQL and MariaDB, or [oracle]
 ```
 
 **2. Add the app and wrap the ASGI application.**
@@ -129,7 +130,7 @@ behind your back: `book.author` needs `select_related("author")` or `await book.
 > `async_atomic` it raises `TransactionEscapeError`. The same goes for `book.adelete()`, `Book.objects.acreate()` and `book.tags.aadd()`
 > ([transactions](docs/guide/transactions.md#djangos-own-methods-are-not-part-of-the-block)). To keep Django's spelling for the instance
 > methods, declare the model as `class Book(AsyncModel, models.Model)` ([writing](docs/guide/writing.md#asyncmodel-djangos-spelling)). Django's `TestCase` does not work with
-> Asyncopation for the same reason ([testing](docs/guide/testing.md)).
+> Asyncopation for the same reason: use `RollbackTestCase` ([testing](docs/guide/testing.md)).
 
 ## Guide
 
@@ -141,11 +142,14 @@ behind your back: `book.author` needs `select_related("author")` or `await book.
 | [Loading relations](docs/guide/relations.md) | `afetch()` |
 | [Writing and deleting](docs/guide/writing.md) | `asave()`, `acreate()`, bulk writes, signals, `adelete()` |
 | [Transactions](docs/guide/transactions.md) | `async_atomic`, `on_commit`, concurrency |
+| [Sessions](docs/guide/sessions.md) | database sessions without a thread |
+| [Authentication](docs/guide/authentication.md) | users, permissions and logins on Asyncopation's connections |
 | [API frameworks](docs/guide/api-frameworks.md) | django-modern-rest, django-ninja, django-bolt and adrf, with adapters for their pagination and generic views |
 | [MySQL and MariaDB](docs/guide/mysql.md) | mysqlclient, options, cancelled statements |
+| [Oracle](docs/guide/oracle.md) | Thin mode, options, cancelled statements, what is different |
 | [Connection proxies](docs/guide/proxies.md) | PgBouncer, ProxySQL |
 | [Observing queries](docs/guide/observing.md) | logging, metrics, interceptors |
-| [Testing](docs/guide/testing.md) | counting queries, test databases, tests without one |
+| [Testing](docs/guide/testing.md) | tests that roll back, counting queries, tests without a database |
 | [API reference](docs/guide/reference.md) | every public name and setting |
 
 ## Benchmarks
@@ -174,10 +178,11 @@ Requests per second and p95 latency of one Django site, 50 concurrent clients, m
   handler the rest, and only without synchronous middlewares: this site has none. "Django async" without the pool opens a connection per request.
 - Django has no pool for MySQL and MariaDB, so there the difference contains the cost of those connections. The MySQL table is from before a change
   that shortened the p95 of Asyncopation when requests wait for a connection.
-- It mostly has more throughput than WSGI here (on MySQL not for the insert, and mostly with a higher p95), but that is no reason to move to ASGI: it takes a site without synchronous middlewares, and on a machine with 4 CPUs, before we
+- It mostly has more throughput than WSGI here (on MySQL not for the insert, and on MySQL its p95 is mostly higher), but that is no reason to move to ASGI: it takes a site without synchronous middlewares, and on a machine with 4 CPUs, before we
   had the handler, WSGI was faster. Asyncopation is for applications that need ASGI.
+- On Oracle, measured on machines with 4 CPUs, it has 1.9-2.6 times the throughput of Django's async ORM with Django's pool, and about that of WSGI.
 - The database ran on the same machine, in memory and without waiting for the disk, so writes are faster than on a real server.
-- The machine was busy and single runs differ a lot. The ranges, MariaDB and the method are in [docs/benchmarks.md](docs/benchmarks.md).
+- The machine was busy and single runs differ a lot. The ranges, MariaDB, Oracle and the method are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Development
 
@@ -191,6 +196,7 @@ make check                  # ruff + ty + import-linter + guards + agent config 
 make test-int               # integration tests (ASYNCOPATION_DB=postgresql|mysql|mariadb)
 make proxy-up && make test-proxy  # PgBouncer session/transaction mode: measurements + suite subset
 make proxysql-up && make test-proxysql  # the same for ProxySQL in front of MySQL and MariaDB
+make oracle-up && make test-oracle  # Oracle Database Free (7 GB of disk), about 40 minutes
 make test-e2e               # boots uvicorn on the harness site and the API framework examples (ASYNCOPATION_DB as above)
 make bench-micro            # in-process micro-benchmarks
 make bench                  # k6 load test: WSGI vs ASGI core vs Asyncopation

@@ -19,6 +19,7 @@ from django.db.models import Count
 from hypothesis import strategies as st
 
 from harness.catalog.models import Author, Book, Tag
+from harness.settings import VENDOR
 from tests.support.alist_cases import prefetched_manager
 from tests.support.alist_probe import recorded_statements
 from tests.support.differential import (
@@ -397,13 +398,14 @@ _CHAIN_FILTERS: dict[str, dict[str, st.SearchStrategy[Any]]] = {
     "generic-author": {"body__startswith": st.sampled_from(["on ", "on author-1", "x"])},
     "generic-book": {"body__startswith": st.sampled_from(["on ", "on book-1", "x"])},
 }
+COMMENT_TEXT = "created_at" if VENDOR == "oracle" else "body"  # Oracle does not order by an NCLOB
 _CHAIN_ORDERINGS: dict[str, list[str]] = {
     "reverse-fk": ["title", "-pages", "price"],
     "forward-m2m": ["-name", "name"],
     "reverse-m2m": ["-title", "pages"],
     "composite-pk-reverse-fk": ["-number", "isbn", "-released"],
-    "generic-author": ["-created_at", "body"],
-    "generic-book": ["-created_at", "body"],
+    "generic-author": ["-created_at", COMMENT_TEXT],
+    "generic-book": ["-created_at", COMMENT_TEXT],
 }
 
 

@@ -16,8 +16,8 @@ from tests.support.executors.ops import CONTROLS, STATEMENTS
 def test_every_connection_call_has_an_event_kind():
     # when
     covered = set(EVENT_KINDS)
-    # then
-    assert covered == connection_methods()
+    # then: discard() sends nothing, and no executor calls it (ADR-0003 Decision 7)
+    assert covered == connection_methods() - {"discard"}
 
 
 @pytest.mark.parametrize(

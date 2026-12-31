@@ -203,7 +203,7 @@ def marker_after_reset() -> bool:
     loop = asyncio.get_running_loop()
     reg.close_pins(loop)
     reg.reset()
-    return reg.pins_closed(loop)
+    return reg.pins_closed("default", loop)
 
 
 @dataclass(frozen=True)

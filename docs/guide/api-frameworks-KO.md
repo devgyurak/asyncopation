@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=21ce3be97a9f -->
+<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=3027f6d36785 -->
 # API 프레임워크
 
 [django-modern-rest](https://django-modern-rest.readthedocs.io), [django-ninja](https://django-ninja.dev),
@@ -8,7 +8,7 @@ async 뷰에서처럼 동작한다. 프레임워크가 스스로 하는 일(페�
 
 같은 작은 API를 넷으로 각각 만든다: 책 목록, 책 하나 읽기, API 키로 책 추가하기. 코드는
 [`examples/api_frameworks`](../../examples/api_frameworks/README.md) 프로젝트에 있고 django-modern-rest 0.17, django-ninja 1.8, django-bolt 0.14, adrf 0.1.14(Django REST framework
-3.18)로 PostgreSQL, MySQL, MariaDB에서 테스트한다.
+3.18)로 PostgreSQL, MySQL, MariaDB, Oracle에서 테스트한다.
 
 | | 뷰에서 `await ....alist()` | 프레임워크의 자동 기능 | 이 페이지의 요청이 스레드로 가는 횟수 |
 |---|---|---|---|
@@ -395,7 +395,7 @@ async def create_book(user=Depends(current_user), *, data: BookIn) -> BookOut:  
   스레드에서 Django ORM으로 읽는다. `Serializer`는 행마다 한 번씩 읽는다. 응답만 봐서는 알 수 없다. 페이지네이션 어댑터는 `Serializer`가 읽는 것을 미리
   로드하고(bolt 자체와 마찬가지로 `only()`, `defer()`, `union()`과는 함께 쓸 수 없다), 중첩된 `Struct`에는 `FieldFetchBlocked`를 낸다.
 - `APIKeyAuthentication`은 정해진 키 집합만 받으므로 예제는 데이터베이스에 묻는 dependency를 쓴다. `JWTAuthentication`은 쿼리 없이 토큰을 확인하지만
-  `request.user`와 `await request.auser()`는 Django ORM으로 사용자를 읽는다. `auser()`는 상속한 클래스에서 `get_user()`를 재정의하면 된다.
+  `request.user`와 `await request.auser()`는 Django ORM으로 사용자를 읽는다. `auser()`는 상속한 클래스에서 `get_user()`를 재정의하면 된다. [인증 백엔드](authentication-KO.md)를 거치지 않는다.
 
 ## adrf
 
@@ -575,5 +575,5 @@ urlpatterns = [
 - **쿼리하는 검증은 어댑터가 다루지 않는다.** `ModelSerializer`가 unique 필드마다 넣는 `UniqueValidator`와 관련 객체를 받는 필드는 `is_valid()`에서 쿼리한다.
   제네릭 뷰에서는 Django의 연결로 돌고, 직접 쓴 뷰에서는 `SynchronousOnlyOperation`이 난다. `AuthorSerializer`처럼 검증기를 빼고 INSERT의 `IntegrityError`를
   처리한다. 동시 요청 때문에 어차피 필요한 처리다.
-- REST framework의 기본 인증 클래스(세션, basic)는 Django ORM으로 사용자를 읽는다. 예제는 `REST_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"]`에서
+- REST framework의 기본 인증 클래스(세션, basic)는 [인증 백엔드](authentication-KO.md)와 상관없이 동기 코드와 Django ORM으로 사용자를 읽는다. 예제는 `REST_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"]`에서
   이를 껐다.

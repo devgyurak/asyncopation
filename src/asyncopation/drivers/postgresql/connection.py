@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import os
+import socket
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from contextlib import asynccontextmanager, suppress
 from typing import Any, NoReturn
@@ -289,6 +290,20 @@ class PostgresConnection:
     async def rollback_to_savepoint(self, sid: str) -> None:
         await self.execute(f"ROLLBACK TO SAVEPOINT {_quote(sid)}", None)
 
+    async def discard(self) -> None:
+        raw = self._raw
+        if raw is _RELEASED or raw.closed:
+            return
+        try:
+            # psycopg waits on the number of the socket, which the next connection gets once this one is closed. So the
+            # statement has to end first: its socket is at an end now.
+            _shut_down(raw.pgconn.socket)
+            with suppress(TimeoutError):
+                async with asyncio.timeout(_RECOVERY_TIMEOUT), raw.lock:
+                    pass
+        finally:
+            await self._discard()
+
     # ------------------------------------------------------------------ plumbing
     async def _leave_transaction(self) -> None:
         """Back to autocommit once the server has ended the transaction.
@@ -381,6 +396,16 @@ class PostgresConnection:
         # Errors while closing are irrelevant; a CancelledError must still propagate.
         with suppress(Exception):
             await self._raw.close()
+
+
+def _shut_down(number: int) -> None:
+    """End the connection of a socket that stays open, with nothing sent on it."""
+    with suppress(OSError):
+        end = socket.socket(fileno=number)
+        try:
+            end.shutdown(socket.SHUT_RDWR)
+        finally:
+            end.detach()
 
 
 async def _execute(cursor: Any, sql: str, params: Params) -> None:

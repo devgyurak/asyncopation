@@ -73,6 +73,7 @@ modules = [
     "django.db.models",
     "django.db.models.functions",
     "django.db.models.signals",
+    "django.test",
     "django.dispatch",
 ]
 
@@ -111,6 +112,7 @@ names = [
 used_by = [
     "src/asyncopation/drivers/postgresql/settings.py",
     "src/asyncopation/drivers/mysql/settings.py",
+    "src/asyncopation/drivers/oracle/settings.py",
 ]
 reason = "Ported: `timezone` / `timezone_name` (settings.resolve_timezone) and the USE_TZ / TIME_ZONE check (settings.build_config)"
 verified_against = "6.1.4"
@@ -196,7 +198,7 @@ signatures = { "DatabaseOperations.compose_sql" = "(self, sql, params)" }
 [[internal]]
 module = "django.db.backends.base.base"
 names = ["BaseDatabaseWrapper"]
-used_by = ["src/asyncopation/_django/postgresql.py", "src/asyncopation/_django/mysql.py"]
+used_by = ["src/asyncopation/_django/postgresql.py", "src/asyncopation/_django/mysql.py", "src/asyncopation/_django/oracle.py"]
 reason = """`CompileOnlyMixin` (compile/wrapper.py) (also the backend-neutral base of the MySQL / MariaDB compile-only wrapper, `_django/mysql.py`) overrides these methods to make the wrapper incapable of I/O \
 (SQLCompiler.as_sql reaches `get_autocommit` -> `ensure_connection` -> `connect` for \
 select_for_update); the signatures are pinned so a changed upstream signature fails the drift \
@@ -393,6 +395,13 @@ verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.sql.where.WhereNode"
+names = ["children", "connector", "negated"]
+used_by = ["src/asyncopation/_django/params.py"]
+reason = "A declared query puts its values into the where tree (ADR-0020 Decision 3); `negated` tells whether Django added `IS NOT NULL` to a comparison, which goes for an empty string on Oracle; `connector` tells whether there is an XOR (Decision 4)"
+verified_against = "6.1.4"
+
+[[attribute]]
+owner = "django.db.models.sql.where.WhereNode"
 names = ["split_having_qualify"]
 used_by = ["src/asyncopation/_django/aggregation.py"]
 reason = "Called by the ported get_aggregation to see whether the WHERE clause filters on aggregates or window functions"
@@ -519,6 +528,13 @@ verified_against = "6.1.4"
 signatures = { populate = "(self, row, from_obj)" }
 
 [[attribute]]
+owner = "django.db.models.fields.related.ForeignKey"
+names = ["db_constraint"]
+used_by = ["src/asyncopation/_django/params.py"]
+reason = "Without a constraint a key may refer to no row, and a declared query does not follow an empty string on Oracle (ADR-0020 Decision 4)"
+verified_against = "6.1.4"
+
+[[attribute]]
 owner = "django.db.models.fields.related.ForeignObject"
 names = ["from_fields"]
 used_by = ["src/asyncopation/engine/materialize.py"]
@@ -542,9 +558,9 @@ verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.expressions.Col"
-names = ["target"]
-used_by = ["src/asyncopation/engine/materialize.py"]
-reason = "The model field behind a selected column; `attname`s of the selected columns become the `init_list` of `Model.from_db`"
+names = ["alias", "target"]
+used_by = ["src/asyncopation/engine/materialize.py", "src/asyncopation/_django/params.py"]
+reason = "The model field behind a selected column; `attname`s of the selected columns become the `init_list` of `Model.from_db`. The table and the field of a filter, by which a declared query finds its joins and the condition Django added (ADR-0020 Decision 4)"
 verified_against = "6.1.4"
 
 [[attribute]]
@@ -691,6 +707,68 @@ reason = "Ported: savepoint identifier quoting"
 verified_against = "6.1.4"
 ported = true
 
+# --------------------------------------------------------------------------- Oracle compile-only wrapper (#157, ADR-0024)
+# Importing these imports `oracledb` through Django (`oracle.base` needs it).
+[[internal]]
+module = "django.db.backends.oracle.features"
+names = ["DatabaseFeatures"]
+used_by = ["src/asyncopation/_django/oracle.py"]
+reason = "Features of the composed Oracle compile-only wrapper (SQL shape decisions; the ones that depend on the server read the injected `oracle_version`)"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.db.backends.oracle.base"
+names = ["DatabaseOperations"]
+used_by = ["src/asyncopation/_django/oracle.py"]
+reason = "Operations of the composed wrapper (quoting, lookups, limits, RETURNING INTO variables, converters). Taken from `base`, which imports it: the two modules import each other, which fails when `operations` comes first"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.db.backends.oracle.client"
+names = ["DatabaseClient"]
+used_by = ["src/asyncopation/_django/oracle.py"]
+reason = "BaseDatabaseWrapper.__init__ instantiates `client_class`"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.db.backends.oracle.creation"
+names = ["DatabaseCreation"]
+used_by = ["src/asyncopation/_django/oracle.py"]
+reason = "BaseDatabaseWrapper.__init__ instantiates `creation_class`"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.db.backends.oracle.introspection"
+names = ["DatabaseIntrospection"]
+used_by = ["src/asyncopation/_django/oracle.py"]
+reason = "BaseDatabaseWrapper.__init__ instantiates `introspection_class`; SQL generation reads only its `identifier_converter` (raw queries), which lower-cases names on Oracle"
+verified_against = "6.1.4"
+signatures = { "DatabaseIntrospection.identifier_converter" = "(self, name)" }
+
+[[internal]]
+module = "django.db.backends.oracle.base"
+names = [
+    "DatabaseWrapper.vendor",
+    "DatabaseWrapper.display_name",
+    "DatabaseWrapper.data_types",
+    "DatabaseWrapper.data_type_check_constraints",
+    "DatabaseWrapper._limited_data_types",
+    "DatabaseWrapper.operators",
+    "DatabaseWrapper._standard_operators",
+    "DatabaseWrapper._likec_operators",
+    "DatabaseWrapper.pattern_esc",
+    "DatabaseWrapper._pattern_ops",
+    "DatabaseWrapper._standard_pattern_ops",
+    "DatabaseWrapper._likec_pattern_ops",
+    "DatabaseWrapper.get_database_version",
+    "DatabaseWrapper.oracle_version",
+    "_get_decimal_column",
+]
+used_by = ["src/asyncopation/compile/oracle.py", "src/asyncopation/_django/oracle.py"]
+reason = "Ported into the compile-only wrapper: the DatabaseWrapper attributes SQL generation reads. `oracle_version` and the choice of `operators` / `pattern_ops` are injected from OracleServerInfo instead of asked from a connection (ADR-0024 Decision 3)"
+verified_against = "6.1.4"
+ported = true
+
 # --------------------------------------------------------------------------- Manager-level aobjects (#72)
 [[internal]]
 module = "django.db.models.manager"
@@ -710,8 +788,8 @@ verified_against = "6.1.4"
 [[attribute]]
 owner = "django.db.models.base.ModelBase"
 names = ["_default_manager"]
-used_by = ["src/asyncopation/_django/managers.py", "src/asyncopation/_django/relations.py", "src/asyncopation/query/objects.py"]
-reason = "The through table of a many-to-many relation is read and written through it (ADR-0021). The per-class default manager copy (`Options.default_manager`, `model` set to the accessed class) that `Model.aobjects` binds to (ADR-0006 Decision 3, ADR-0009 Decision 1)"
+used_by = ["src/asyncopation/_django/managers.py", "src/asyncopation/_django/relations.py", "src/asyncopation/auth/backends.py", "src/asyncopation/query/objects.py"]
+reason = "The authentication backend looks users up with it, as Django's does (ADR-0026 Decision 5). The through table of a many-to-many relation is read and written through it (ADR-0021). The per-class default manager copy (`Options.default_manager`, `model` set to the accessed class) that `Model.aobjects` binds to (ADR-0006 Decision 3, ADR-0009 Decision 1)"
 verified_against = "6.1.4"
 
 # --------------------------------------------------------------------------- ContentType cache priming (#18, ADR-0012)
@@ -940,8 +1018,8 @@ signatures = { _validate_values_are_expressions = "(values, method_name)" }
 [[attribute]]
 owner = "django.db.models.options.Options"
 names = ["total_unique_constraints", "get_latest_by"]
-used_by = ["src/asyncopation/_django/in_bulk.py", "src/asyncopation/_django/reads.py"]
-reason = "Read by the ported `in_bulk` (is `field_name` unique) and `_earliest` (the default ordering)"
+used_by = ["src/asyncopation/_django/in_bulk.py", "src/asyncopation/_django/reads.py", "src/asyncopation/_django/user_model.py"]
+reason = "Read by the ported `in_bulk` (is `field_name` unique), `_earliest` (the default ordering) and the check of a `USERNAME_FIELD` that is not unique"
 verified_against = "6.1.4"
 
 [[internal]]
@@ -1027,7 +1105,7 @@ verified_against = "6.1.4"
 module = "django.db.models.fields.tuple_lookups"
 names = ["TupleIn"]
 used_by = ["src/asyncopation/_django/lookups.py"]
-reason = "Base class of `KeyIn`, the filter of the ported `ForwardManyToOneDescriptor.get_prefetch_querysets` (the instances' keys as tuples): the same SQL and parameters as Django's, compared by tests/unit/compile/test_key_in.py (#117)"
+reason = "Base class of `KeyIn`, the filter of the ported `ForwardManyToOneDescriptor.get_prefetch_querysets` (the instances' keys as tuples): the same SQL and parameters as Django's, compared by tests/unit/compile/test_key_in.py (#117). Where the database takes at most `max_in_list_size()` keys in a list (Oracle), `KeyIn.as_sql` writes several lists before Django splits the list and binds each key as one parameter, which fails there (ADR-0024 Decision 11). The three methods of Django that decide this (`In.as_sql`, `In.split_parameter_list_as_sql`, `TupleLookupMixin.as_sql`) are AST pinned in tests/support/ported_drift.py: when they change, `KeyIn.as_sql` may no longer be needed"
 verified_against = "6.1.4"
 
 [[internal]]
@@ -1079,8 +1157,8 @@ verified_against = "6.1.4"
 [[attribute]]
 owner = "django.db.models.fields.reverse_related.ForeignObjectRel"
 names = ["multiple", "parent_link", "get_accessor_name", "accessor_name", "related_model", "cache_name", "field"]
-used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/fetch/reverse.py", "src/asyncopation/_django/fetch_modes.py"]
-reason = "Read by the ported fetchers and `get_prefetch_querysets`: `multiple` tells a foreign key (`ManyToOneRel`, True) from a one-to-one, whose reverse cache is set on each loaded object; `parent_link` selects `ForwardOneToOneDescriptor.get_object`'s branch that builds the MTI parent from the child's columns; `get_accessor_name()` is the lookup of the reverse one-to-one `fetch_many`, `accessor_name` the name in its `RelatedObjectDoesNotExist` message and in the `afetch()` note; `related_model.DoesNotExist` is what its `fetch_one` turns into None; `cache_name` is where `prefetch_one_level` caches it; `field` is the forward field of a reverse one-to-one, whose values, filters and cache its ported `__get__`, `fetch_one` and `get_prefetch_querysets` read"
+used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/fetch/reverse.py", "src/asyncopation/_django/fetch_modes.py", "src/asyncopation/_django/params.py"]
+reason = "`field` gives a declared query the foreign key of a relation from its other side (ADR-0020 Decision 4). Read by the ported fetchers and `get_prefetch_querysets`: `multiple` tells a foreign key (`ManyToOneRel`, True) from a one-to-one, whose reverse cache is set on each loaded object; `parent_link` selects `ForwardOneToOneDescriptor.get_object`'s branch that builds the MTI parent from the child's columns; `get_accessor_name()` is the lookup of the reverse one-to-one `fetch_many`, `accessor_name` the name in its `RelatedObjectDoesNotExist` message and in the `afetch()` note; `related_model.DoesNotExist` is what its `fetch_one` turns into None; `cache_name` is where `prefetch_one_level` caches it; `field` is the forward field of a reverse one-to-one, whose values, filters and cache its ported `__get__`, `fetch_one` and `get_prefetch_querysets` read"
 signatures = { get_accessor_name = "(self, model=None)" }
 verified_against = "6.1.4"
 
@@ -1094,9 +1172,9 @@ verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.fields.related.ForeignObject"
-names = ["local_related_fields", "foreign_related_fields", "get_local_related_value", "get_foreign_related_value"]
-used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deletion.py"]
-reason = "`foreign_related_fields` also gives the referenced fields the ported `collect` keeps when it defers the others of a related model (`.only(...)`, ADR-0013). The fields whose attnames a fetcher and its `get_prefetch_querysets` read (`_django.fetch.deferred_read` / `key_load`: a deferred one is loaded first, ADR-0010 Decision 2's nested load; `key_fields`; the prefetch core loads those `deferred_read` finds deferred, in one query for every instance) - the local ones of a forward relation, the parent's target ones of a reverse one-to-one or foreign key, the ones a many-to-many's through table refers to; `get_local_related_value` / `get_foreign_related_value` are the keys Django's fetchers and prefetch compare (no I/O once the attnames are loaded; AST pinned in `REUSED`; `get_instance_value_for_fields`, which they call, is pinned in `PORTED`: its attname choice is ported as `deferred_read`)"
+names = ["local_related_fields", "foreign_related_fields", "related_fields", "get_local_related_value", "get_foreign_related_value"]
+used_by = ["src/asyncopation/_django/prefetch.py", "src/asyncopation/_django/fetch.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/_django/params.py"]
+reason = "`related_fields` pairs the columns of a join, by which a declared query finds the relations its column is the key of (ADR-0020 Decision 4). `foreign_related_fields` also gives the referenced fields the ported `collect` keeps when it defers the others of a related model (`.only(...)`, ADR-0013). The fields whose attnames a fetcher and its `get_prefetch_querysets` read (`_django.fetch.deferred_read` / `key_load`: a deferred one is loaded first, ADR-0010 Decision 2's nested load; `key_fields`; the prefetch core loads those `deferred_read` finds deferred, in one query for every instance) - the local ones of a forward relation, the parent's target ones of a reverse one-to-one or foreign key, the ones a many-to-many's through table refers to; `get_local_related_value` / `get_foreign_related_value` are the keys Django's fetchers and prefetch compare (no I/O once the attnames are loaded; AST pinned in `REUSED`; `get_instance_value_for_fields`, which they call, is pinned in `PORTED`: its attname choice is ported as `deferred_read`)"
 signatures = { get_local_related_value = "(self, instance)", get_foreign_related_value = "(self, instance)" }
 verified_against = "6.1.4"
 
@@ -1263,14 +1341,19 @@ names = [
     "clear_where",
     "add_filter",
     "add_fields",
+    "build_lookup",
     "chain",
     "clear_select_clause",
     "order_by",
     "get_meta",
+    "is_nullable",
+    "promote_joins",
+    "_filtered_relations",
 ]
 used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/_django/deletion.py", "src/asyncopation/_django/reads.py", "src/asyncopation/_django/params.py"]
-reason = "Touched directly by the ported pre_sql_setup / QuerySet.update / delete_batch / do_query (ADR-0013 Decision 8); the ported bodies are pinned by their `ported` entries, these are the attributes they use; `alias_refcount` is also rewritten so that the compiled UPDATE references only the base alias and Django's pre_sql_setup returns early; `aggregate()` chains the query (`_django.reads`); `order_by` is read to find every `Param` of a declared query (ADR-0020 Decision 3)"
+reason = "Touched directly by the ported pre_sql_setup / QuerySet.update / delete_batch / do_query (ADR-0013 Decision 8); the ported bodies are pinned by their `ported` entries, these are the attributes they use; `alias_refcount` is also rewritten so that the compiled UPDATE references only the base alias and Django's pre_sql_setup returns early; `aggregate()` chains the query (`_django.reads`); `order_by` is read to find every `Param` of a declared query (ADR-0020 Decision 3); `build_lookup` decides whether an empty string is `IS NULL` there, `alias_map` which joins lead to its column, `promote_joins` makes them outer joins, `is_nullable` whether Django added a condition, and `_filtered_relations`, `annotations` and `select_for_update` whether the query is not a plain one (ADR-0020 Decision 4)"
 verified_against = "6.1.4"
+signatures = { "build_lookup" = "(self, lookups, lhs, rhs)", "is_nullable" = "(self, field)", "promote_joins" = "(self, aliases)" }
 
 [[attribute]]
 owner = "django.db.models.sql.subqueries.UpdateQuery"
@@ -1302,9 +1385,9 @@ verified_against = "6.1.4"
 
 [[attribute]]
 owner = "django.db.models.sql.datastructures.Join"
-names = ["join_field"]
+names = ["join_field", "nullable", "parent_alias", "table_alias"]
 used_by = ["src/asyncopation/_django/params.py"]
-reason = "The relation a join runs `get_extra_restriction` of (`Join.as_sql`, pinned): its class decides whether a declared query is kept (ADR-0020)"
+reason = "The relation a join runs `get_extra_restriction` of (`Join.as_sql`, pinned): its class decides whether a declared query is kept (ADR-0020); the `parent_alias` chain gives the joins that `IS NULL` needs as outer ones, `nullable` whether a row may be missing (ADR-0020 Decision 4)"
 verified_against = "6.1.4"
 
 [[attribute]]
@@ -1324,8 +1407,8 @@ verified_against = "6.1.4"
 [[attribute]]
 owner = "django.db.models.sql.compiler.SQLCompiler"
 names = ["connection", "query"]
-used_by = ["src/asyncopation/_django/update.py"]
-reason = "The ported pre_sql_setup runs on a probe compiler: its `query` (a clone) and its `connection`, checked to be the compile-only wrapper of the scope before its features are read (ADR-0013 Decision 8)"
+used_by = ["src/asyncopation/_django/update.py", "src/asyncopation/engine/declared.py"]
+reason = "A declared query checks the joins of the compiled `query` (ADR-0020 Decision 4). The ported pre_sql_setup runs on a probe compiler: its `query` (a clone) and its `connection`, checked to be the compile-only wrapper of the scope before its features are read (ADR-0013 Decision 8)"
 verified_against = "6.1.4"
 
 # -- #22 async Collector and aq().adelete() (ADR-0013 Decisions 1-6) -------------------------------
@@ -1729,8 +1812,8 @@ verified_against = "6.1.4"
 [[attribute]]
 owner = "django.dispatch.dispatcher.Signal"
 names = ["_live_receivers"]
-used_by = ["src/asyncopation/_django/handler.py"]
-reason = "The synchronous and asynchronous receivers of `request_started` / `request_finished` for the handler: any but the four Django connects itself (AST pinned in `REUSED`) makes Django's own path run"
+used_by = ["src/asyncopation/_django/handler.py", "src/asyncopation/_django/sessions.py"]
+reason = "The synchronous and asynchronous receivers of `request_started` / `request_finished` for the handler: any but the four Django connects itself (AST pinned in `REUSED`) makes Django's own path run. Our session store refuses an async receiver of `pre_init` and `post_init`, which cannot run on the event loop"
 verified_against = "6.1.4"
 
 [[internal]]
@@ -1765,7 +1848,7 @@ verified_against = "6.1.4"
 module = "django.core.handlers.base"
 names = ["BaseHandler"]
 used_by = ["src/asyncopation/_django/threads.py"]
-reason = "`adapt_method_mode(True, function, False)` runs a synchronous callable in the thread of the request, as Django's handler does with every synchronous middleware (AST pinned in `REUSED`); `load_middleware` is Django's, called with `settings.MIDDLEWARE` replaced for the call"
+reason = "`adapt_method_mode(True, function, False)` runs a synchronous callable in the thread of the request, as Django's handler does with every synchronous middleware (AST pinned in `REUSED`); `load_middleware` is Django's and calls `reversed(settings.MIDDLEWARE)` with the handler in its `self`, which is answered with our paths for a handler of ours; that it is Django's own is told by the file of its code; it calls `adapt_method_mode(..., name=\"middleware ...\")` before it makes each middleware, which is where our handler starts again"
 verified_against = "6.1.4"
 
 [[internal]]
@@ -1815,7 +1898,100 @@ verified_against = "6.1.4"
 module = "django.contrib.sessions.middleware"
 names = ["SessionMiddleware"]
 used_by = ["src/asyncopation/_django/middleware.py"]
-reason = "Base class of ours, whose methods run on the event loop: creates the session object without loading it; saving runs in the thread (AST pinned in `REUSED`)"
+reason = "Base class of ours, whose methods run on the event loop: creates the session object without loading it; saving runs in the thread (AST pinned in `REUSED`), or for our own store in the port of `process_response`, which awaits it (AST pinned in `PORTED`), unless the file of its code tells that a package put another function there"
+verified_against = "6.1.4"
+
+# -- Database sessions (#159, ADR-0026) --------------------------------------------------------------
+[[attribute]]
+owner = "django.contrib.sessions.backends.base.SessionBase"
+names = ["_session_key", "_aget_session"]
+used_by = ["src/asyncopation/sessions/db.py"]
+reason = "The ports clear the key of a session without a row, whose setter validates it, and load the data before a save (AST of the setter, of what it calls and of `_aget_session` pinned in `REUSED`)"
+verified_against = "6.1.4"
+
+[[attribute]]
+owner = "django.contrib.sessions.backends.db.SessionStore"
+names = ["_get_session_from_db"]
+used_by = ["src/asyncopation/sessions/db.py"]
+reason = "Every synchronous load goes through it: ours refuses it in a test that rolls back, as it does `delete()`, and else calls it"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.test.client"
+names = ["AsyncClient", "AsyncClientHandler"]
+used_by = ["src/asyncopation/_django/client.py", "src/asyncopation/testing/__init__.py", "src/asyncopation/testing/cases.py"]
+reason = "Base classes of our test client, whose handler loads our middlewares: it replaces the `handler` that `AsyncClient.__init__` sets"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.sessions.exceptions"
+names = ["SessionInterrupted"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Raised by the port of `process_response` when the row of the session is gone, as Django does"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.core.signing"
+names = ["JSONSerializer"]
+used_by = ["src/asyncopation/_django/sessions.py"]
+reason = "The default of `SESSION_SERIALIZER`, by identity: with another one the session is saved in the thread"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.sessions.backends.base"
+names = ["CreateError", "SessionBase", "UpdateError"]
+used_by = ["src/asyncopation/_django/middleware.py", "src/asyncopation/_django/sessions.py", "src/asyncopation/sessions/db.py"]
+reason = "`SessionBase`: whether a store overrides what the middleware asks every session (`is_empty()`, `accessed`, `modified`); then it is asked in the thread. What `asave()` raises for a taken key and for a row that is gone; `acreate()` and the middleware catch them"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.sessions.backends.db"
+names = ["SessionStore"]
+used_by = ["src/asyncopation/_django/sessions.py", "src/asyncopation/sessions/db.py"]
+reason = "Base class of our store: its synchronous methods, and its async ones that only call those we replace (AST pinned in `REUSED`)"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.sessions.backends.db"
+names = [
+    "SessionStore._aget_session_from_db",
+    "SessionStore.aexists",
+    "SessionStore.asave",
+    "SessionStore.adelete",
+    "SessionStore.aclear_expired",
+]
+used_by = ["src/asyncopation/sessions/db.py"]
+reason = "Ported: the async methods with a query of their own, on our connections. AST pinned"
+verified_against = "6.1.4"
+ported = true
+
+[[internal]]
+module = "django.contrib.sessions.middleware"
+names = ["SessionMiddleware.process_response"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Ported: the same steps with the async methods of a session that is saved on our connections. AST pinned"
+verified_against = "6.1.4"
+ported = true
+
+[[internal]]
+module = "django.utils.timezone"
+names = ["*"]
+used_by = ["src/asyncopation/_django/sessions.py", "src/asyncopation/sessions/db.py", "src/asyncopation/_django/last_login.py"]
+reason = "`now()`, which the expiry of a session is compared with; looked up at each call, so that a test can set the time"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.utils.cache"
+names = ["patch_vary_headers"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Called by the port of `process_response`: a header"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.utils.http"
+names = ["http_date"]
+used_by = ["src/asyncopation/_django/middleware.py"]
+reason = "Called by the port of `process_response`: the time at which the cookie expires"
 verified_against = "6.1.4"
 
 [[internal]]
@@ -1856,14 +2032,21 @@ verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.lookups"
-names = ["Exact", "Lookup"]
+names = ["*", "Exact", "IExact", "In", "IRegex", "IsNull", "Lookup", "PatternLookup", "Range", "Regex"]
 used_by = ["src/asyncopation/_django/params.py"]
-reason = "The comparisons a `Param` can be in are the ones of this module: their SQL reads the value in `process_rhs`, which is run for every value, and otherwise only for a boolean column, which is refused (AST pinned in `REUSED`)"
+reason = "`_PLAIN` lists the lookups whose condition is false for a row that is missing: only beside them does a declared query follow an empty string on Oracle (ADR-0020 Decision 4). The comparisons a `Param` can be in are the ones of this module: their SQL reads the value in `process_rhs`, which is run for every value, and otherwise only for a boolean column, which is refused (AST pinned in `REUSED`)"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.db.models.fields.reverse_related"
+names = ["ForeignObjectRel"]
+used_by = ["src/asyncopation/_django/params.py"]
+reason = "The join field of a relation from its other side: its `field` tells whether the relation has a constraint in the database (ADR-0020 Decision 4)"
 verified_against = "6.1.4"
 
 [[internal]]
 module = "django.db.models.fields.related_lookups"
-names = ["*"]
+names = ["*", "RelatedIn"]
 used_by = ["src/asyncopation/_django/params.py"]
 reason = "The comparisons of a foreign key, as above (AST pinned in `REUSED`)"
 verified_against = "6.1.4"
@@ -1931,3 +2114,186 @@ names = ["_result_cache", "_prefetch_done", "_prefetch_related_lookups", "_fetch
 used_by = ["src/asyncopation/_django/raw.py", "src/asyncopation/_django/query.py"]
 reason = "Read and written as those of a QuerySet: the rows, the lookups that still have to run, the mode of the instances (ADR-0022); `_clone()` drops the mode, so it is set on the clone; `runs_a_query` reads them as `RawQuerySet._fetch_all` does"
 verified_against = "6.1.4"
+
+# The Oracle driver (ADR-0024): Django's parameter and value code, which sends nothing. Importing these imports `oracledb`.
+[[internal]]
+module = "django.db.backends.oracle.base"
+names = ["FormatStylePlaceholderCursor"]
+used_by = ["src/asyncopation/_django/oracle_params.py"]
+reason = "Subclassed around a cursor of an `AsyncConnection`: the placeholders, `OracleParam`, the input sizes and the number converters are Django's; `execute()` and `executemany()` are ported without the call"
+verified_against = "6.1.4"
+
+[[attribute]]
+owner = "django.db.backends.oracle.base.FormatStylePlaceholderCursor"
+names = ["_fix_for_params", "_guess_input_sizes", "_param_generator", "_format_params", "_output_type_handler"]
+used_by = ["src/asyncopation/_django/oracle_params.py"]
+reason = "Called on our subclass by the ported `execute()` and `executemany()`; `_output_type_handler` is overridden for LOB columns and calls Django's for the rest. The whole class is pinned by its digest (`tests/support/ported_drift.py`)"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.db.backends.oracle.utils"
+names = ["BoundVar", "dsn"]
+used_by = ["src/asyncopation/_django/oracle_params.py"]
+reason = "`BoundVar` holds a value of `RETURNING ... INTO`, which the driver reads after the statement (`fetch_returned_rows`, ported); `dsn` builds the address from the settings"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.db.backends.utils"
+names = ["truncate_name"]
+used_by = ["src/asyncopation/_django/oracle_params.py"]
+reason = "Used by the ported `DatabaseOperations.quote_name` for the names of savepoints"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.db.backends.oracle.base"
+names = [
+    "DatabaseWrapper.init_connection_state",
+    "DatabaseWrapper.get_connection_params",
+    "DatabaseWrapper.get_new_connection",
+    "DatabaseWrapper._savepoint_commit",
+    "wrap_oracle_errors",
+]
+used_by = ["src/asyncopation/_django/oracle_params.py", "src/asyncopation/drivers/oracle/settings.py", "src/asyncopation/drivers/oracle/errors.py", "src/asyncopation/drivers/oracle/connection.py"]
+reason = "Ported into the Oracle driver: the session settings and the `LIKE` test, the arguments of a connection, the integrity errors behind ORA-02091 (ADR-0024 Decision 4), and that the release of a savepoint sends nothing (Decision 9)"
+verified_against = "6.1.4"
+ported = true
+
+[[internal]]
+module = "django.db.backends.oracle.operations"
+names = ["DatabaseOperations.fetch_returned_rows", "DatabaseOperations.quote_name"]
+used_by = ["src/asyncopation/_django/oracle_params.py"]
+reason = "Ported into the Oracle driver: the rows of `RETURNING ... INTO`, the names of savepoints"
+verified_against = "6.1.4"
+ported = true
+
+# -- Authentication (#159, ADR-0026) -----------------------------------------------------------------
+[[internal]]
+module = "django.contrib.auth"
+names = ["alogin", "acheck_password_with_timing_attack_mitigation", "get_user_model"]
+used_by = ["src/asyncopation/_django/last_login.py", "src/asyncopation/_django/passwords.py", "src/asyncopation/_django/auth_backend.py"]
+reason = "Our `alogin()` calls Django's; the hash for a missing user, and the check of a user model with an `acheck_password()` of its own; the user model is looked up at each call"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.auth.backends"
+names = ["ModelBackend"]
+used_by = ["src/asyncopation/_django/auth_backend.py"]
+reason = "Base class of our backend, which inherits the synchronous methods and the hooks (AST pinned in `REUSED`)"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.auth.backends"
+names = ["ModelBackend.aauthenticate", "ModelBackend._aget_permissions", "ModelBackend.aget_user"]
+used_by = ["src/asyncopation/auth/backends.py"]
+reason = "Ported: the async methods that query, on our connections (AST pinned in `PORTED`)"
+verified_against = "6.1.4"
+ported = true
+
+[[internal]]
+module = "django.contrib.auth.base_user"
+names = ["BaseUserManager", "AbstractBaseUser"]
+used_by = ["src/asyncopation/_django/auth_backend.py", "src/asyncopation/_django/passwords.py"]
+reason = "Tells an `aget_by_natural_key()` or `acheck_password()` of the project from Django's"
+verified_against = "6.1.4"
+
+[[attribute]]
+owner = "django.contrib.auth.base_user.AbstractBaseUser"
+names = ["_password"]
+used_by = ["src/asyncopation/_django/passwords.py", "src/asyncopation/_django/save.py"]
+reason = "The raw password that `set_password()` keeps for the validators until the user is saved: read and cleared after a save, and cleared when only the hash was made again, as Django does"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.auth.base_user"
+names = ["AbstractBaseUser.acheck_password"]
+used_by = ["src/asyncopation/_django/passwords.py"]
+reason = "Ported, so that an outdated hash is not made again on the event loop (AST pinned in `PORTED`)"
+verified_against = "6.1.4"
+ported = true
+
+[[internal]]
+module = "django.contrib.auth.hashers"
+names = ["acheck_password"]
+used_by = ["src/asyncopation/_django/passwords.py"]
+reason = "Checks a password in a thread (ADR-0026 Decision 3; AST pinned in `REUSED`)"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.auth.models"
+names = ["Permission", "update_last_login"]
+used_by = ["src/asyncopation/_django/auth_backend.py", "src/asyncopation/_django/last_login.py"]
+reason = "The permissions of a superuser; the receiver that ours calls when `asyncopation.auth.alogin()` is not around it (AST pinned in `REUSED`)"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.auth.signals"
+names = ["user_logged_in"]
+used_by = ["src/asyncopation/_django/last_login.py"]
+reason = "Our receiver takes the place of Django's in `Signal.receivers`, with the same key"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.auth.checks"
+names = ["check_user_model"]
+used_by = ["src/asyncopation/_django/user_model.py"]
+reason = "Ported in part: the error for a `USERNAME_FIELD` that is not unique, which Django lowers to a warning when a backend is not its own"
+verified_against = "6.1.4"
+ported = true
+
+[[internal]]
+module = "django.views.decorators.debug"
+names = ["sensitive_variables"]
+used_by = ["src/asyncopation/_django/auth_backend.py", "src/asyncopation/_django/passwords.py"]
+reason = "Keeps the password out of the error reports, on every coroutine that has it"
+verified_against = "6.1.4"
+
+[[attribute]]
+owner = "django.test.client.ClientMixin"
+names = ["_set_login_cookies"]
+used_by = ["src/asyncopation/_django/client.py"]
+reason = "Called by the ported `_alogin`, where Django calls it"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.http"
+names = ["HttpRequest"]
+used_by = ["src/asyncopation/_django/client.py"]
+reason = "The request that the ported `_alogin` of the test client makes up, as Django's does"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.test.client"
+names = ["ClientMixin._alogin"]
+used_by = ["src/asyncopation/_django/client.py"]
+reason = "Ported, and overridden in `asyncopation.testing.client`, whose `alogin()` and `aforce_login()` call it: Django's imports Django's `alogin()` inside, and the session must not be saved when the write of `last_login` fails (AST pinned in `PORTED`)"
+verified_against = "6.1.4"
+ported = true
+
+[[internal]]
+module = "django.utils.functional"
+names = ["LazyObject"]
+used_by = ["src/asyncopation/_django/last_login.py"]
+reason = "`request.user` is a `SimpleLazyObject`: the login checks and saves the user behind it"
+verified_against = "6.1.4"
+
+[[attribute]]
+owner = "django.utils.functional.LazyObject"
+names = ["_wrapped"]
+used_by = ["src/asyncopation/_django/last_login.py"]
+reason = "The user behind `request.user`"
+verified_against = "6.1.4"
+
+[[attribute]]
+owner = "django.dispatch.dispatcher.Signal"
+names = ["receivers", "lock", "sender_receivers_cache"]
+used_by = ["src/asyncopation/_django/last_login.py"]
+reason = "`disconnect()` and `connect()` would move the receiver of `last_login` to the end. Its entry is `(key, receiver, ...)`: `test_start.py` exchanges it in each order of the apps"
+verified_against = "6.1.4"
+
+[[internal]]
+module = "django.contrib.auth.checks"
+names = ["_subclass_index"]
+used_by = ["src/asyncopation/_django/user_model.py"]
+reason = "Whether our backend, or a subclass, is in `AUTHENTICATION_BACKENDS`, as Django's checks ask it"
+verified_against = "6.1.4"
+signatures = { _subclass_index = "(class_path, candidate_paths)" }

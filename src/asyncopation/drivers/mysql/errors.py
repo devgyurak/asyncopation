@@ -11,6 +11,7 @@ from django.db import Error as DjangoError
 from django.db import IntegrityError, OperationalError, ProgrammingError
 
 from asyncopation._django.mysql import CODES_FOR_INTEGRITYERROR
+from asyncopation.drivers import passwords
 from asyncopation.drivers.errors import map_exception, raise_as
 
 # 1053 server shutdown, 2006 server has gone away, 2013 lost connection during query, 2055 lost
@@ -91,6 +92,8 @@ def is_disconnect(exc: BaseException) -> bool:
 
     The pool-timeout ``OperationalError`` is raised by the driver itself and has no asyncmy cause.
     """
+    if passwords.is_password_error(exc):
+        return False
     if isinstance(exc, _DrainAbandoned):
         return True
     raw = exc if isinstance(exc, asyncmy.errors.Error) else exc.__cause__

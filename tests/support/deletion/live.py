@@ -350,7 +350,10 @@ _TABLE = re.compile(r"\b(?:FROM|UPDATE|INTO)\s+[`\"]?(\w+)[`\"]?", re.IGNORECASE
 
 
 def statement_shape(sql: str) -> tuple[str, str | None]:
-    """``(verb, first table)`` of a statement: ``("DELETE", "catalog_rim")``, ``("BEGIN", None)``."""
+    """``(verb, first table)`` of a statement: ``("DELETE", "catalog_rim")``, ``("BEGIN", None)``.
+
+    Oracle has no RELEASE SAVEPOINT: Django logs a comment for it, `-- RELEASE SAVEPOINT ... (faked)`."""
+    sql = sql.removeprefix("-- ")
     words = sql.split(None, 1)
     match = _TABLE.search(sql)
     return (words[0].upper() if words else "", match.group(1) if match else None)
@@ -614,7 +617,8 @@ async def generic_relation_on_a_cold_cache() -> tuple[Pair, list[tuple[str, str 
         django = await in_sync(lambda: _django_side(build, False))
     with isolated_content_type_cache():
         ours = await _our_side(build, False, "in-block")
-    return Pair(django, ours, seed), ours.shapes
+    read = [(verb, table and table.lower()) for verb, table in ours.shapes]
+    return Pair(django, ours, seed), read
 
 
 @dataclass(frozen=True)
@@ -967,7 +971,9 @@ async def with_a_querying_default(name: str) -> Refusal:
 
 STATEMENT_POINTS: dict[str, Callable[[str], bool]] = {
     "collect-select": lambda sql: sql.lstrip().upper().startswith("SELECT"),
-    "hub-delete": lambda sql: sql.lstrip().upper().startswith("DELETE") and "catalog_hub" in sql,
+    "hub-delete": lambda sql: (
+        sql.lstrip().upper().startswith("DELETE") and "catalog_hub" in sql.lower()
+    ),
 }
 """Where ``cancelled_in_a_statement`` blocks: the first SELECT (the collect phase reads the root),
 or the hub's DELETE on the atomic path (after the rims' fast delete and the field updates ran)."""

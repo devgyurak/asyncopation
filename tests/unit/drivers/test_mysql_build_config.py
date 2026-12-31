@@ -426,3 +426,69 @@ def test_pooled_kwargs_keep_the_users_command_first_and_the_isolation_level():
     # then
     assert init_command.startswith("SET @a = 1\n; ")
     assert "ISOLATION LEVEL READ COMMITTED" in init_command
+
+
+def test_a_password_function_and_an_engine_key_are_accepted_in_asyncopation():
+    # given
+    from tests.support.passwords import RecordingPassword
+
+    function = RecordingPassword("pw")
+    # when
+    config = my_config(ASYNCOPATION={"password": function, "engine": "django.db.backends.mysql"})
+    # then
+    assert config.password_function is function
+    assert "password" not in config.conn_kwargs
+
+
+def test_the_password_function_wins_over_a_password_in_options():
+    # given
+    from tests.support.passwords import RecordingPassword
+
+    function = RecordingPassword("pw")
+    # when
+    config = my_config(
+        {"password": "from-options"},
+        PASSWORD="from-settings",
+        ASYNCOPATION={"password": function},
+    )
+    # then
+    assert config.password_function is function
+    assert "password" not in config.conn_kwargs
+
+
+def test_options_password_creator_beside_the_password_function_is_refused():
+    # given
+    from tests.support.passwords import RecordingPassword
+
+    function = RecordingPassword("pw")
+    # when
+    error = my_config_error(
+        {"password_creator": lambda: "escape"},
+        ASYNCOPATION={"password": function},
+    )
+    # then
+    assert isinstance(error, ImproperlyConfigured)
+    assert "password_creator" in str(error)
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        pytest.param({"password": "pw"}, id="dotted-path"),
+        pytest.param({"password": lambda alias: "pw"}, id="sync-function"),
+        pytest.param({"unknown": 1}, id="unknown"),
+        pytest.param(["password"], id="not-a-mapping"),
+    ],
+)
+def test_an_invalid_asyncopation_password_option_is_refused_on_mysql(option):
+    # when
+    error = my_config_error(None, ASYNCOPATION=option)
+    # then
+    assert isinstance(error, ImproperlyConfigured)
+
+
+def test_the_password_is_not_in_the_mysql_configuration_repr():
+    # when
+    text = repr(my_config(PASSWORD="secret-mysql-password"))
+    # then
+    assert "secret-mysql-password" not in text

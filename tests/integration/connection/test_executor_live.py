@@ -3,7 +3,7 @@ broken transactions, streams and cancellation while waiting for a pooled connect
 Validation; MySQL/MariaDB since #7b)."""
 
 import pytest
-from django.db import InterfaceError, OperationalError
+from django.db import DatabaseError, InterfaceError, OperationalError
 from django.db.transaction import TransactionManagementError
 
 from asyncopation import ConcurrentQueryError
@@ -13,6 +13,8 @@ from tests.support.backends import (
     CLIENT_BOUND_TO_BACKEND,
     CLIENT_OWNS_BACKEND,
     NO_SERVER_SIDE_CANCEL_ONLY,
+    NOT_ON_ORACLE,
+    ORACLE_ONLY,
     PGBOUNCER_TRANSACTION_ONLY,
     SERVER_SIDE_CANCEL_ONLY,
 )
@@ -348,12 +350,20 @@ async def test_the_pool_settles_after_a_cancelled_stream_read(broken_stream_pin)
 
 
 @BACKEND_TERMINATION_DIRECT_ONLY
-async def test_a_terminated_backend_surfaces_as_a_django_operational_error(spy):
+@pytest.mark.parametrize(
+    "error_type",
+    [
+        pytest.param(OperationalError, marks=NOT_ON_ORACLE, id="operational"),
+        # python-oracledb has no class of its own for a lost connection
+        pytest.param(DatabaseError, marks=ORACLE_ONLY, id="oracle"),
+    ],
+)
+async def test_a_terminated_backend_surfaces_as_django_s_error(spy, error_type):
     # when
     outcome = await terminate_pinned_backend()
     # then
     assert outcome.terminated is True
-    assert isinstance(outcome.next_error, OperationalError)
+    assert type(outcome.next_error) is error_type
 
 
 @BACKEND_TERMINATION_DIRECT_ONLY

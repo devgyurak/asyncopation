@@ -64,6 +64,7 @@ class Script:
     fail_close: bool = False
     fail_closes: int = 0  # the next N `close()` calls raise (others succeed)
     fail_open_after: int | None = None  # `open()` raises once this many opens succeeded
+    fail_open_error: BaseException | None = None  # `open()` raises this object while set
     fail_injects: int = 0
     gate: asyncio.Event | None = None  # `open()` waits for it (created in the running loop)
     gate_after: int | None = None  # the gate only holds opens once this many succeeded
@@ -119,6 +120,8 @@ class FakeDriver:
         if self._script.gate is not None and held:
             await self._script.gate.wait()
         await asyncio.sleep(0)  # a real open awaits: concurrent callers interleave here
+        if self._script.fail_open_error is not None:
+            raise self._script.fail_open_error
         after = self._script.fail_open_after
         if after is not None and self._recorder.opens >= after:
             raise FakeOpenError("boom: open")

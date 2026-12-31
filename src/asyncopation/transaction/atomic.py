@@ -43,6 +43,7 @@ from asyncopation.connection.executor import (
     pin,
 )
 from asyncopation.connection.executor import describe_error as _describe
+from asyncopation.drivers import passwords
 from asyncopation.errors import ConcurrentQueryError
 from asyncopation.transaction.core import (
     MARKED_EXIT_MESSAGE,
@@ -694,7 +695,11 @@ async def _call(func: Callable[[], Any], robust: bool, message: str) -> None:
         if inspect.isawaitable(result):
             await result
     except Exception as e:
-        logger.exception(message, getattr(func, "__qualname__", func), e)
+        summary = passwords.password_error_summary(e)
+        if summary is None:
+            logger.exception(message, getattr(func, "__qualname__", func), e)
+        else:
+            logger.error(message, getattr(func, "__qualname__", func), summary)
 
 
 async def _run_hooks(hooks: list[Hook]) -> None:

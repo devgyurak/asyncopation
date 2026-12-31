@@ -37,8 +37,10 @@ class TransactionEscapeError(RuntimeError):
     """Django's own connection was about to write, or to lock rows, inside an open ``async_atomic`` block (ADR-0016).
 
     ``obj.asave()``, ``objects.acreate()``, ``book.tags.aadd()`` and synchronous code run there, outside the
-    transaction. Raised before the statement is sent. ``allow_django_connection()`` permits it. A ``RuntimeError``,
-    not a ``DatabaseError``, for the reason given at ``ConcurrentQueryError``.
+    transaction. In a test that rolls back also: synchronous code was about to load or delete a stored session of
+    ``asyncopation.sessions.db``, which that connection does not see (ADR-0026). Raised before the statement is sent.
+    ``allow_django_connection()`` permits it. A ``RuntimeError``, not a ``DatabaseError``, for the reason given at
+    ``ConcurrentQueryError``.
     """
 
 

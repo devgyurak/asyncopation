@@ -22,8 +22,11 @@ from django.db import connections
 
 from harness.settings import VENDOR
 from tests.support.aio import gather_or_stop_all, wait_until
+from tests.support.bare_select import SELECT_1
 from tests.support.live_backend import IN_TRANSACTION_SQL
 from tests.support.mysql_env import SERVER_THREAD_SQL
+from tests.support.oracle_admin import SESSION_OF_ORACLE
+from tests.support.oracle_sleep import SLEEP_FUNCTION
 from tests.support.seeded import in_sync
 
 ALIAS = "default"
@@ -33,11 +36,13 @@ _SLEEP = {
     "postgresql": "SELECT pg_sleep(%s)",
     "mysql": "SELECT SLEEP(%s)",
     "mariadb": "SELECT SLEEP(%s)",
+    "oracle": f"SELECT {SLEEP_FUNCTION}(%s) FROM DUAL",
 }
 _BACKEND_PID = {
     "postgresql": "SELECT pg_backend_pid()",
     "mysql": SERVER_THREAD_SQL,
     "mariadb": SERVER_THREAD_SQL,
+    "oracle": f"SELECT {SESSION_OF_ORACLE} FROM DUAL",
 }
 SLEEP_SQL = _SLEEP[VENDOR]
 BACKEND_PID_SQL = _BACKEND_PID[VENDOR]
@@ -57,14 +62,28 @@ async def sync_sql(sql: str, params: Any = None) -> list[tuple[Any, ...]]:
     return await in_sync(partial(_run_sync, sql, params))
 
 
+# Oracle has IF EXISTS from version 23 on. ORA-00942: there is no such table.
+_DROP_ON_ORACLE = f"""BEGIN EXECUTE IMMEDIATE 'DROP TABLE {TABLE}';
+EXCEPTION WHEN OTHERS THEN IF SQLCODE != -942 THEN RAISE; END IF; END;
+/"""  # Django's cursor takes the last character off, a semicolon or a slash
+
+
+def _drop() -> None:
+    if VENDOR == "oracle":  # a cancelled statement holds its locks until the server ends it
+        _run_sync("ALTER SESSION SET DDL_LOCK_TIMEOUT = 15")
+        _run_sync(_DROP_ON_ORACLE)
+        return
+    _run_sync(f"DROP TABLE IF EXISTS {TABLE}")
+
+
 async def create_table() -> str:
-    await sync_sql(f"DROP TABLE IF EXISTS {TABLE}")
+    await in_sync(_drop)
     await sync_sql(f"CREATE TABLE {TABLE} (name varchar(64) PRIMARY KEY)")
     return TABLE
 
 
 async def drop_table() -> None:
-    await sync_sql(f"DROP TABLE IF EXISTS {TABLE}")
+    await in_sync(_drop)
 
 
 async def clear_table(table: str = TABLE) -> None:
@@ -109,7 +128,7 @@ async def backend_pid() -> int:
 async def in_transaction() -> bool:
     """Whether the current executor's session is inside a transaction (one statement first, so a
     session in autocommit answers False)."""
-    await current().fetch_all("SELECT 1", None)
+    await current().fetch_all(SELECT_1, None)
     return bool((await current().fetch_all(IN_TRANSACTION_SQL, None))[0][0])
 
 
@@ -128,7 +147,7 @@ async def warm_up() -> None:
     """Open the driver (lazily, by one borrowed statement) so that pool statistics exist."""
     from asyncopation.connection.executor import BorrowedExecutor
 
-    rows = await BorrowedExecutor(ALIAS).fetch_all("SELECT 1", None)
+    rows = await BorrowedExecutor(ALIAS).fetch_all(SELECT_1, None)
     assert rows == [(1,)], rows  # a desynced connection would hand back a stale reply
 
 
@@ -198,7 +217,10 @@ _CONTROL_PREFIXES = (
     "SAVEPOINT",
     "RELEASE SAVEPOINT",
 )
-_SID = re.compile(r"\bs\d*_x\d+\b")
+_SID = re.compile(r"\bs\d*_x\d+\b", re.IGNORECASE)  # Oracle's are in upper case
+_FAKED = re.compile(
+    r"^-- (.*) \(faked\)$"
+)  # what Django logs for a release on Oracle, which has none
 
 
 def normalized_controls(sqls: Iterable[str]) -> list[str]:
@@ -212,7 +234,7 @@ def normalized_controls(sqls: Iterable[str]) -> list[str]:
 
     controls = []
     for sql in sqls:
-        plain = sql.strip().replace('"', "").replace("`", "")
+        plain = _FAKED.sub(r"\1", sql.strip()).replace('"', "").replace("`", "")
         if plain.upper().startswith(_CONTROL_PREFIXES):
             controls.append(_SID.sub(rename, plain))
     return controls
@@ -236,6 +258,13 @@ class ScenarioError(Exception):
 
 def error_name(exc: BaseException | None) -> str | None:
     return None if exc is None else type(exc).__name__
+
+
+def error_class(exc: BaseException) -> str:
+    """The name of its class. One of the driver's own has the driver's name in front: Django lets some out."""
+    root = type(exc).__module__.partition(".")[0]
+    name = type(exc).__name__
+    return f"{root}.{name}" if root in ("oracledb", "psycopg", "asyncmy", "MySQLdb") else name
 
 
 def cause_of(exc: BaseException | None) -> BaseException | None:

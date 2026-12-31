@@ -332,3 +332,89 @@ def test_a_postgresql_entry_with_an_asyncopation_key_is_rejected():
     error = config_error(None, ASYNCOPATION={"pool": {"min_size": 2}})
     # then
     assert isinstance(error, ImproperlyConfigured)
+
+
+def test_a_password_function_and_an_engine_key_are_accepted_in_asyncopation():
+    # given
+    from tests.support.passwords import RecordingPassword
+
+    function = RecordingPassword("pw")
+    # when
+    from tests.support.drivers import build
+    from tests.support.drivers.drift import drift_settings
+
+    settings = drift_settings(
+        "db", ASYNCOPATION={"password": function, "engine": "django.db.backends.postgresql"}
+    )
+    config = build(settings)
+    # then
+    assert config.password_function is function
+    assert "password" not in config.conn_kwargs
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        pytest.param({"pool": {"min_size": 2}}, id="pool"),
+        pytest.param({"pool": None}, id="pool-none"),
+        pytest.param({"kill_on_cancel": True}, id="mysql-key"),
+        pytest.param({"password": "pw"}, id="dotted-path"),
+        pytest.param({"password": lambda alias: "pw"}, id="sync-function"),
+        pytest.param({"unknown": 1}, id="unknown"),
+        pytest.param(["password"], id="not-a-mapping"),
+    ],
+)
+def test_an_invalid_asyncopation_key_on_postgresql_is_refused(option):
+    # when
+    from tests.support.drivers import build
+    from tests.support.drivers.drift import drift_settings
+
+    settings = drift_settings("db", ASYNCOPATION=option)
+    with pytest.raises(ImproperlyConfigured) as caught:
+        build(settings)
+    # then
+    assert "ASYNCOPATION" in str(caught.value)
+
+
+def test_the_postgresql_pool_error_names_options_pool():
+    # given
+    from tests.support.drivers import build
+    from tests.support.drivers.drift import drift_settings
+
+    settings = drift_settings("db", ASYNCOPATION={"pool": {"min_size": 2}})
+    # when / then
+    with pytest.raises(ImproperlyConfigured, match=r"OPTIONS\['pool'\]"):
+        build(settings)
+
+
+def test_the_password_is_not_in_the_postgresql_configuration_repr():
+    # given
+    from tests.support.drivers import build
+    from tests.support.drivers.drift import drift_settings
+
+    settings = drift_settings("db", PASSWORD="secret-postgres-password")
+    # when
+    text = repr(build(settings))
+    # then
+    assert "secret-postgres-password" not in text
+
+
+def test_the_password_function_wins_over_a_password_in_options_on_postgresql():
+    # given
+    from tests.support.passwords import RecordingPassword
+
+    function = RecordingPassword("pw")
+    from tests.support.drivers import build
+    from tests.support.drivers.drift import drift_settings
+
+    settings = drift_settings(
+        "db",
+        OPTIONS={"password": "from-options"},
+        PASSWORD="from-settings",
+        ASYNCOPATION={"password": function},
+    )
+    # when
+    config = build(settings)
+    # then
+    assert config.password_function is function
+    assert "password" not in config.conn_kwargs

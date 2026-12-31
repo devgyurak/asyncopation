@@ -153,6 +153,7 @@ class Answer:
     urlconf: Any = "not read"
     closed: list[Any] = field(default_factory=list)
     hops: int = 0
+    cookies: list[str] = field(default_factory=list)  # as they were sent
 
     @property
     def visible(self) -> tuple[Any, ...]:
@@ -227,6 +228,8 @@ async def send_to(app: Any, request: Request) -> Answer:
         raise AssertionError("unreachable")
 
     async def send(message: dict[str, Any]) -> None:
+        sent = message.get("headers", ())
+        answer.cookies += [value.decode() for name, value in sent if name == b"Set-Cookie"]
         answer.messages.append(_without_random_values(message))
 
     scope = {

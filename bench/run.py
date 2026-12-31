@@ -14,7 +14,7 @@ disable persistent connections under ASGI and to use a pool instead
 
 - `wsgi`: persistent connections (`CONN_MAX_AGE=600`), one per thread;
 - `asgi-core`: a new connection per request (`CONN_MAX_AGE=0`, Django's default), without a limit;
-- `asgi-core-pool`: Django's own connection pool, PostgreSQL only (Django has none for MySQL);
+- `asgi-core-pool`: Django's own connection pool, on PostgreSQL and Oracle (Django has none for MySQL);
 - `asyncopation`: its pool, and its ASGI handler (ADR-0018). The other ASGI configs keep Django's
   (`ASYNCOPATION_ASGI_HANDLER=django`);
 - `asyncopation-django-asgi`: `asyncopation` with Django's ASGI handler, which says how much of a difference is
@@ -111,7 +111,7 @@ def server_command(
 
 def unavailable(config: str, vendor: str) -> str | None:
     """Why this config cannot run on this backend."""
-    if config == "asgi-core-pool" and vendor != "postgresql":
+    if config == "asgi-core-pool" and vendor in ("mysql", "mariadb"):
         return "Django has no connection pool for MySQL / MariaDB"
     return None
 
@@ -158,6 +158,16 @@ class ConnectionCounter:
                 host="127.0.0.1", port=25432, user="asyncopation", password="asyncopation",
                 dbname="asyncopation", autocommit=True,
             )  # fmt: skip
+        elif self.vendor == "oracle":
+            import oracledb
+            from django.db import connections
+
+            from harness.oracle_listener import admin_login
+
+            # Only the administrator sees the sessions.
+            self.conn = await oracledb.connect_async(
+                **admin_login(), dsn=connections.settings["default"]["NAME"]
+            )
         else:
             import asyncmy
 
@@ -172,7 +182,7 @@ class ConnectionCounter:
         return self
 
     async def __aexit__(self, *exc: object) -> None:
-        if self.vendor == "postgresql":
+        if self.vendor in ("postgresql", "oracle"):
             await self.conn.close()
         else:
             self.conn.close()
@@ -184,6 +194,10 @@ class ConnectionCounter:
                 [BENCH_DB],
             )
             row = await cur.fetchone()
+        elif self.vendor == "oracle":
+            row = await self.conn.fetchone(
+                "SELECT COUNT(*) FROM v$session WHERE username = :1", [BENCH_DB_USER.upper()]
+            )
         else:
             # MySQL 8.4 deprecates information_schema.processlist; MariaDB ships with
             # performance_schema off.
@@ -385,6 +399,16 @@ async def main_async(args: argparse.Namespace, pk_range: tuple[int, int]) -> lis
     return rows
 
 
+def listener(vendor: str) -> contextlib.AbstractContextManager[None]:
+    """Oracle's listener learns once a minute how many sessions have ended. `asgi-core` opens so many that it would refuse
+    most of them, and then those of the next config."""
+    if vendor != "oracle":
+        return contextlib.nullcontext()
+    from harness.oracle_listener import informed_listener
+
+    return informed_listener()
+
+
 def commit() -> str | None:
     """The commit that is measured, with ``+`` when files of it are changed."""
     git = ["git", "describe", "--always", "--abbrev=10", "--exclude=*", "--dirty=+"]
@@ -422,23 +446,25 @@ def main() -> None:
     RESULTS.mkdir(exist_ok=True)
     if not args.skip_seed:
         ensure_bench_db()
-    rows = asyncio.run(main_async(args, book_pk_range()))
-    payload = {
-        "kind": "load",
-        "meta": {
-            "timestamp": dt.datetime.now(dt.UTC).isoformat(),
-            "commit": commit(),
-            "backend": args.vendor,
-            "machine": f"{platform.system()} {platform.machine()} cpus={os.cpu_count()}",
-            "duration": args.duration,
-            "vus": args.vus,
-            "workers": args.workers,
-            "connections_per_worker": args.connections,
-        },
-        "results": rows,
-    }
-    out = RESULTS / f"load-{dt.datetime.now():%Y%m%d-%H%M%S}.json"
-    out.write_text(json.dumps(payload, indent=2))
+    pk_range = book_pk_range()
+    with listener(args.vendor):  # it can fail at its end: the results are written before
+        rows = asyncio.run(main_async(args, pk_range))
+        payload = {
+            "kind": "load",
+            "meta": {
+                "timestamp": dt.datetime.now(dt.UTC).isoformat(),
+                "commit": commit(),
+                "backend": args.vendor,
+                "machine": f"{platform.system()} {platform.machine()} cpus={os.cpu_count()}",
+                "duration": args.duration,
+                "vus": args.vus,
+                "workers": args.workers,
+                "connections_per_worker": args.connections,
+            },
+            "results": rows,
+        }
+        out = RESULTS / f"load-{dt.datetime.now():%Y%m%d-%H%M%S}.json"
+        out.write_text(json.dumps(payload, indent=2))
     print(render(rows))
     print(f"\nwritten: {out.relative_to(ROOT)}")
 

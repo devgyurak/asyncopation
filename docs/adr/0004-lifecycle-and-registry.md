@@ -13,6 +13,9 @@
 - Amended: 2026-12-22 (#7, PR #109) - Decisions 3 and 5 (the asyncmy driver owns one worker task between `open()` and `close()` with `kill_on_cancel`; no other); design approved by: maintainer (@devgyurak), 2026-12-01 (issue #7b design session), this text on 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-23, two rounds, changes applied)
 - Amended: 2026-12-25 (#115, PR #128) - Decision 5 (the asyncmy driver ends the borrows that wait for a connection before it waits for the borrowed ones); direction approved by: maintainer (@devgyurak), 2026-12-25, this text on 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
 - Amended: 2026-12-25 (#8, PR #116) - Implementation note (the pool sizes are decided in ADR-0001 Decision 8); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
+- Amended: 2026-12-27 (#157, PR #164) - Decision 3 (the tasks of the Oracle driver, the time limit of its `open()`), Decision 5 (its bounded close) and Decision 6 (its counters); approved by: maintainer (@devgyurak), 2026-12-27, as far as ADR-0024 (PR #162) decides it; the time limit of `open()` (Decision 3), the times of the logoff and of the last wait and the cancel after it (Decision 5), and what the counters count (Decision 6): maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #165); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
+- Amended: 2026-12-27 (#158, PR #168) - Decision 5 (`close()` keeps an entry that `rolled_back()` holds) and Decision 6 (the driver of an entry can be exchanged for a test); decided by [ADR-0025](0025-test-rollback.md), whose architect review covers it; approved by: maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #168); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0025, 2026-12-27, required changes applied)
+- Amended: 2026-12-30 (#160, PR #174) - Decision 3 (the PostgreSQL and MySQL/MariaDB drivers run failed-startup pool cleanup in a task of its own, always awaited before `open()` returns, shielded from cancellation; the MySQL/MariaDB drain waits up to 5 s, then cancels and awaits its cancellation before closing what remains abruptly), Decision 5 (an open in progress that is cancelled while its failed-startup cleanup runs can make `close()` outlast its `timeout`, because that cleanup is shielded and awaited), Decision 7 (`lifespan.startup.failed` reports a password-function error only by class name, while direct `setup()` callers still receive the original error object); approved by: maintainer (@devgyurak), 2026-12-31, after the merge of PR #174, with [ADR-0027](0027-changing-database-passwords.md) (2026-12-29); architect verdict: APPROVE (architect review 2026-12-30, changes verified)
 
 ## Context
 The compile-only `DatabaseWrapper` must know the server version/features before the first
@@ -105,6 +108,15 @@ Prior art:
    `open()` starts one worker task, in an empty `contextvars` Context (a lazy open runs in a request's
    task); its `close()` ends and awaits it, and it uses its own connection only. It is the only task our
    driver code creates; another one needs an amendment of this Decision.*
+   *Amended 2026-12-27 (#157, PR #164): the Oracle driver creates tasks too: one for each call that waits for the server on an open connection
+   (opening one runs in the caller's task), because python-oracledb
+   does not end a cancelled call by itself ([ADR-0024](0024-oracle-driver.md) Decision 7). A caller that is cancelled may leave its task behind for as long as
+   the connection takes to close. The driver keeps every task until it ends and reads its error. No other task is allowed. Its `open()` has the limit of
+   a borrow, `timeout`, because python-oracledb has none with asyncio.*
+   *Amended 2026-12-30 (#160, PR #174): the PostgreSQL and MySQL/MariaDB drivers also run the close of a pool whose startup failed in a task of
+   its own, always awaited before `open()` returns and shielded from cancellation, because their pool libraries skip closing detached connections
+   when interrupted; the MySQL/MariaDB drain waits up to 5 s, then cancels the drain and awaits its cancellation before closing what remains
+   abruptly (not a hard bound if the drain does not finish on cancellation). No other task is allowed.*
 4. **Lazy fallback:** a query before `setup()` runs the same open/probe (*Amended 2026-11-24 (#2,
    PR #46): open first, then probe, as in Decision 3*) under an `asyncio.Lock`
    created inside that loop for that `(alias, loop)` entry, once-unless-exception, and logs a
@@ -129,10 +141,27 @@ Prior art:
    anyway; pins still open then are marked closed first (the registry tracks them), so they raise
    `ConcurrentQueryError` instead of running on a closed pool; a pin whose connection arrives after
    that point (it was waiting in the pool) is marked closed on arrival.*
+   *Amended 2026-12-27 (#157, PR #164): the Oracle driver ends the borrows that wait for a turn at once, waits 5 s for borrowed connections, logs the
+   idle ones off (0.5 s each), terminates what is left, and waits up to 5 s for the tasks of Decision 3; those left are cancelled and
+   get 0.5 s more. A connection that a borrow is opening meanwhile is not waited for: it is closed when the server
+   answers, at the latest after the `timeout` of that borrow. With ten idle connections that is at most about 15.5 s, which `asyncopation.close(timeout)` does not shorten.*
+   *Amended 2026-12-27 (#158, PR #168): an entry that `asyncopation.testing.rolled_back()` holds stays: `close()` waits and refuses new queries
+   as before, but keeps its driver, and a later query or `setup()` goes on in the transaction of the test (ADR-0025 Decision 10).*
+   *Amended 2026-12-30 (#160, PR #174): the statement that only an open is cancelled and a hung close is not bounded has a further
+   exception: `close()` waits for an open it cancelled, and that open awaits its shielded failed-startup cleanup before returning
+   (ADR-0004 Decision 3): a PostgreSQL pool close or the MySQL/MariaDB drain. So a cancelled open whose cleanup hangs can make `close()`
+   outlast its `timeout`; `timeout` bounds only the wait before the open is cancelled.*
 6. **Registry:** process-global, owned by `asyncopation.connection`, keyed by `(alias, loop)` for
    drivers/pools and by `alias` for server info. Never in a contextvar (the transient `compile_scope` swap of ADR-0008 uses asgiref's contextvar-backed storage but carries no state across an `await`), never populated at import.
    It exposes read-only pool stats per entry (in use / idle / waiting) for tests and metrics.
    *Amended 2026-11-25 (#7, PR #70): `waiting` means different things per driver: psycopg_pool counts requests queued for a connection; the asyncmy driver counts acquires in progress, which includes a task that is itself opening a new connection. `in_use` is `size - idle` for both, so it also counts connections still opening. Tests wait for the pool to settle; the `PoolStats` docstring says the same.*
+   *Amended 2026-12-27 (#157, PR #164): the Oracle driver counts as asyncmy's does: `waiting` is every acquire in progress, and `in_use` includes the
+   connections that are being opened or checked.*
+   *Amended 2026-12-27 (#158, PR #168): for the time of a test, `rolled_back()` puts a driver of its own in front of the one of an entry (`put_in_front()`,
+   `take_away()`). While one is there, a query on another configured alias, or on the same alias from another loop, raises `RuntimeError` (ADR-0025 Decision 1). What was in flight on
+   the exchanged driver does not count after it. Outside tests two things change: when a `close()` is itself interrupted, the pools that it did not reach stay registered, open, where
+   they were forgotten before; and a cancel that comes in the moment in which `open()` of a driver has succeeded closes that pool again: nobody had it, and it stayed open. A `setup()` that fails during a test leaves the pool that the test uses to `rolled_back()`, which closes it (Decision 3). A block that a test left open is over with the test (`PinnedExecutor.retire()`). The driver of `rolled_back()` is also the third place that may start tasks (async-correctness rule 6): each call runs in one of its own, which the
+   borrower waits for, so a failed statement and its undo are never separated by a cancel.*
 7. **ASGI lifespan wrapper:** `asyncopation.connection.asgi.LifespanApp(django_asgi_app)` handles
    the `lifespan` scope (setup on startup, close on shutdown) and delegates `http` to Django.
    *Amended 2026-11-25 (#5, PR #52): the public surface is `LifespanApp(app)` only. It consumes
@@ -146,6 +175,10 @@ Prior art:
    from your own lifespan handler.*
    *Clarified 2026-12-25 by [ADR-0018](0018-asgi-handler.md) (#119, PR #123): `LifespanApp` wraps the handler of
    `asyncopation.asgi.get_asgi_application()` as it wraps Django's.*
+   *Amended 2026-12-30 (#160, PR #174): when `setup()` failed because of the project's password
+   function, the `lifespan.startup.failed` message names only the error class (`the password
+   function failed with <Class>`), never the provider's message; direct `setup()` callers still
+   receive the original error object unchanged.*
 
 ## Consequences
 + No sync I/O on the SQL generation path, by construction. + One place owns pools.

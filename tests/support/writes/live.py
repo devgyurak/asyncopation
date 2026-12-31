@@ -29,7 +29,7 @@ from typing import Any, cast
 
 from django.contrib.auth.hashers import make_password
 from django.contrib.contenttypes.models import ContentType
-from django.db import connections, transaction
+from django.db import NotSupportedError, connections, transaction
 from django.db.models import F, Model, Value, signals
 from django.db.models.functions import Concat, Upper
 
@@ -60,6 +60,7 @@ from harness.catalog.models import (
     Tag,
     Vessel,
 )
+from harness.settings import VENDOR
 from tests.support.capture.counts import fresh_capture
 from tests.support.deletion.live import statement_shape
 from tests.support.hooks.events import Recorder
@@ -682,7 +683,12 @@ UNCHANGED = [
     "save-update-only-pk",
 ]
 """Cases that end in an error, write nothing or write what is there."""
-CHANGING = sorted(set(CASE_NAMES) - set(UNCHANGED))
+CONFLICT_CASES = ["bulk-deferred", "bulk-ignore-conflicts", "bulk-update-conflicts"]
+"""Django refuses what they ask for on Oracle. A new one needs a row there, in the list of
+`test_the_options_for_conflicts_are_refused_as_by_django` (tests/integration/oracle/test_writes_live.py)."""
+CHANGING = sorted(
+    set(CASE_NAMES) - set(UNCHANGED) - set(CONFLICT_CASES if VENDOR == "oracle" else ())
+)
 
 
 # -- observations ----------------------------------------------------------------------------------
@@ -888,8 +894,11 @@ class Pair:
 def _describe_error(error: BaseException | None) -> tuple[str, str] | None:
     if error is None:
         return None
-    # the driver's text (a failed row, a constraint) names the new pk
-    text = str(error) if not type(error).__module__.startswith("django.db.utils") else ""
+    # the driver's text (a failed row, a constraint) names the new pk; Django refuses an option itself
+    own = isinstance(error, NotSupportedError) or not type(error).__module__.startswith(
+        "django.db.utils"
+    )
+    text = str(error) if own else ""
     return type(error).__qualname__, text
 
 

@@ -53,7 +53,8 @@ Asyncopation must give identical snapshots on every backend.
   later calls, the reconnection's setup statement; counts per backend in Decision 7); an outermost
   COMMIT or ROLLBACK that is the first to find the loss is counted on both sides, Django adding the
   ROLLBACK after a failed COMMIT and, on MySQL / MariaDB, its reconnection's setup statement; inside
-  a `TestCase` a rolled-back sync `atomic()` is a savepoint (4 queries against 3). Counts only,
+  a `TestCase` a rolled-back sync `atomic()` is a savepoint (4 queries against 3); Oracle differs after a
+  failed COMMIT and in the release of a savepoint (Decision 7, amended 2026-12-27). Counts only,
   never SQL text (placeholders and savepoint text differ).
 - `evaluators.py` - `ASYNCOPATION` (the subject) and `REFERENCE` (Django core async API; used
   for the harness self-check; `counted_in_thread=True`).
@@ -151,7 +152,7 @@ drops (`tests/support/engine/mti_models.py`, `mti_tables`; see the testing rule)
    deterministic and bounded: small lists, fields from the catalog models only).
 2. Teach `build_queryset` to apply it.
 3. Add targeted example-based tests for edge cases Hypothesis is unlikely to hit.
-4. Run `uv run pytest tests/integration -k differential` on all three backends.
+4. Run `uv run pytest tests/integration -k differential` on every backend (Oracle in CI).
 
 ## Debugging a mismatch
 - Re-run with `--hypothesis-seed=<seed>` from the failure output; the shrunk spec is printed.

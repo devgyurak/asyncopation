@@ -432,7 +432,8 @@ under a statement of another task; only `rolled_back()` needs it:
   arrives during its shielded cleanup (waits up to 5 s, then cancels the drain and awaits its cancellation before closing what remains abruptly); a hanging later warm-up is
   `OperationalError` with the named cause. The function wins over `PASSWORD` and over a password in `OPTIONS`;
   `OPTIONS["password_creator"]` (MySQL/MariaDB) and `OPTIONS["access_token"]` or a credential-bearing
-  `NAME` connect string (Oracle) are refused beside it. Configurations hide the password from `repr()`
+  `NAME` connect string and a URL of another scheme than `tcp`/`tcps` (Oracle) are refused beside it. Configurations hide the password from `repr()`,
+  a login that fails gives up the local variables of the library's frames, which Django's HTML error report would show,
   and no log carries it; `LifespanApp` reports a password failure by class name only.
 - **MySQL / MariaDB** (`drivers/mysql`, asyncmy; one ENGINE, `django.db.backends.mysql`, for
   both): `settings` ports Django's `get_connection_params` (`charset=utf8mb4`,

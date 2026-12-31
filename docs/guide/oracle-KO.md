@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/oracle.md source-sha256=f3e3a28ce60b -->
+<!-- i18n: source=docs/guide/oracle.md source-sha256=96de308b5da7 -->
 # Oracle
 
 > **드라이버는 하나, 연결은 두 종류다.** Django와 Asyncopation은 같은 `DATABASES` 항목으로 python-oracledb를 함께 쓴다. Asyncopation은
@@ -19,8 +19,9 @@ pip install "django-asyncopation[oracle]"
   모든 데이터베이스에서 시작이 실패한다. Asyncopation이 연결한 뒤에는 python-oracledb가 Thick 모드를 거부한다.
 - **암호화:** Thin 모드에는 Oracle 고유의 네트워크 암호화가 없다. TLS를 쓴다.
 
-Oracle 데이터베이스를 Django에만 맡기려면 [직접 만든 lifespan 핸들러](setup-KO.md#구성)에서 나머지의 이름을 적는다:
-`await asyncopation.setup(["default"])`.
+Oracle 데이터베이스를 Django에만 맡기려면 [직접 만든 lifespan 핸들러](setup-KO.md#구성)에서 `setup()`에 나머지 데이터베이스의 별칭을 모두 넘긴다.
+Oracle 데이터베이스가 `"legacy"`라면 `await asyncopation.setup(["default"])`다. 여기에 이름을 적은 Oracle 데이터베이스는 쓸 수 있어야 한다. 이때는
+버전, 모드, 옵션이 맞지 않으면 건너뛰지 않고 오류를 낸다.
 
 ## 옵션
 
@@ -80,10 +81,10 @@ ping을 보낸다.
 결과는 Django와 같고, Oracle의 규칙을 따른다. 아래 목록의 대부분은 Django에서도 마찬가지이며, 마지막 부분만 Django와 다르다.
 
 **빈 문자열은 NULL이다.** Oracle이 `default` 데이터베이스이면 `filter(name="")`는 `name`이 NULL인 행을 찾고, `""`와 비교하는
-[선언된 쿼리](reading-KO.md#자주-실행하는-쿼리-declare)도 똑같이 한다. 다음 두 경우에는 올바른 행을 보장할 수 없어서 선언된 쿼리가 `ValueError`를 낸다.
+[선언된 쿼리](reading-KO.md#자주-실행하는-쿼리-declare)도 똑같이 한다. 올바른 행을 보장할 수 없는 곳에서는 선언된 쿼리가 대신 `ValueError`를 낸다. 예를 들면 다음과 같다.
 
 - annotation이 있는 쿼리의 부정 필터
-- annotation, 표현식, XOR 등이 있는 쿼리에서, 없을 수도 있는 관계에 거는 필터
+- annotation, 표현식, XOR, `select_for_update()` 등이 있는 쿼리에서, 없을 수도 있는 관계에 거는 필터
 
 **쓸 수 없는 것**(Django에서도 마찬가지): `ignore_conflicts`와 `update_conflicts`, `explain()`, 슬라이스한 `select_for_update()`, `JSONField`의
 `contains`. `abulk_create()`는 객체의 기본 키를 채우지 않는다.
@@ -101,7 +102,7 @@ ping을 보낸다.
 ### Django와 다른 점
 
 - **COMMIT이 실패하면** Django는 python-oracledb의 오류를 그대로 내보낼 수 있고, 그 오류는 `except django.db.DatabaseError`로 잡히지 않는다.
-  Asyncopation은 언제나 `django.db`의 오류를 내며, 원래 오류는 `__cause__`에 있다. 또 Django는 실패한 블록의 `on_commit()` 훅을 남겨 두었다가,
+  Asyncopation은 언제나 `except django.db.Error`로 잡히는 `django.db`의 오류를 내며, 원래 오류는 `__cause__`에 있다. 또 Django는 실패한 블록의 `on_commit()` 훅을 남겨 두었다가,
   그 전에 롤백하거나 연결을 닫지 않으면 같은 연결의 다음 COMMIT 때 실행한다. Asyncopation은 블록과 함께 버린다.
 - **LOB 값**은 행과 함께 온다. 어떤 필드에도 속하지 않는 `raw()`의 컬럼처럼 Django가 읽어야 하는 `oracledb.LOB`을 주는 곳에서 `str`이나 `bytes`를
   받는다. NULL이 아닌 빈 LOB은 그런 컬럼과 `JSONField`에서 `None`이다. Oracle 21에서 `JSONObject()`가 있는 쿼리는 값을 주는데,

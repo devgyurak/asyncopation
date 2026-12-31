@@ -18,7 +18,8 @@ pip install "django-asyncopation[oracle]"
   connected, python-oracledb refuses Thick mode.
 - **Encryption:** Thin mode has no native network encryption. Use TLS.
 
-To leave an Oracle database to Django alone, name the others in [your own lifespan handler](setup.md#configure): `await asyncopation.setup(["default"])`.
+To leave an Oracle database to Django alone, give `setup()` the aliases of all the other databases, in [your own lifespan handler](setup.md#configure). With the Oracle database as `"legacy"`: `await asyncopation.setup(["default"])`.
+An Oracle database that is named there has to be usable: the version, the mode and the options are then errors, not a reason to skip it.
 
 ## Options
 
@@ -81,10 +82,10 @@ stop the statement and waits at most 0.5 s for the answer.
 Results are Django's, with Oracle's own rules. Most of this list is true for Django too; the last part is not.
 
 **An empty string is NULL.** When Oracle is the `default` database, `filter(name="")` finds the rows where `name` is NULL, and a
-[declared query](reading.md#queries-that-run-often-declare) compared with `""` does the same. In two cases the declared query raises `ValueError` instead, because the right rows cannot be guaranteed:
+[declared query](reading.md#queries-that-run-often-declare) compared with `""` does the same. Where the right rows cannot be guaranteed, the declared query raises `ValueError` instead, for example for:
 
 - a negated filter in a query with annotations;
-- a filter on a relation that may be missing, in a query with annotations, expressions, an XOR and the like.
+- a filter on a relation that may be missing, in a query with annotations, expressions, an XOR, `select_for_update()` and the like.
 
 **Not available**, in Django either: `ignore_conflicts` and `update_conflicts`, `explain()`, `select_for_update()` with a slice, and `contains` of a
 `JSONField`. `abulk_create()` leaves the primary keys of the objects unset.
@@ -102,7 +103,7 @@ with a primary key of its own, such as a `UUIDField`. With an automatic key, and
 ### Different from Django
 
 - **When a COMMIT fails**, Django can let an error of python-oracledb out, which `except django.db.DatabaseError` does not catch. Asyncopation always
-  raises an error of `django.db`; the original one is its `__cause__`. Django also keeps the `on_commit()` hooks of the failed block, and its next
+  raises an error of `django.db`, which `except django.db.Error` catches; the original one is its `__cause__`. Django also keeps the `on_commit()` hooks of the failed block, and its next
   COMMIT on that connection runs them, unless a rollback or a close comes first. Asyncopation drops them with the block.
 - **LOB values** come with their row. Where Django gives an `oracledb.LOB` to read, as for a column of `raw()` that belongs to no field, you get `str` or
   `bytes`. An empty LOB that is not NULL is `None` in such a column and in a `JSONField`. On Oracle 21 a query with `JSONObject()`

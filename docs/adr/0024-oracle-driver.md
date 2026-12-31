@@ -15,8 +15,9 @@
 
 - Amended: 2026-12-27 (#157, PR #167) - Decisions 1 (the nightly run on 21 exists) and 10 (a JSON object of the server on 21), Consequences (the throughput against Django's async ORM and WSGI, and connections without a pool) and Validation; approved by: maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #167); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
 - Amended: 2026-12-29 (#160, PR #174) - Decision 6 (`ASYNCOPATION["password"]` calls the async password function for every new connection; `OPTIONS["access_token"]` is refused beside it, and OAuth or OCI tokens are not supported; `ASYNCOPATION["engine"]` names the canonical engine beside a project backend); approved by: maintainer (@devgyurak), 2026-12-29 in the PR #174 review, with [ADR-0027](0027-changing-database-passwords.md); architect verdict: APPROVE (architect review 2026-12-30, no change)
-- Amended: 2026-12-31 (#160, PR #174) - Decision 6 (beside the password function a URL in `NAME` is `tcp://`, `tcps://` or `//` only, with `@` in its query only, because other schemes call a protocol hook; a refused login gives up the local variables of python-oracledb's frames, which hold the password); approved by: maintainer (@devgyurak), 2026-12-31, with [ADR-0027](0027-changing-database-passwords.md)
-- Amended: 2026-12-30 (#160, PR #174) - Decision 6 (`USER` is required; a credential-bearing `NAME` connect string is refused without echo; with `USER` set a URL with a scheme or leading `//` whose query value contains `@` or a valid descriptor is accepted, and an invalid descriptor or ambiguous slash address with `@` is refused without echo; a provider `CancelledError` becomes an `OperationalError` with it as cause; `OPTIONS["password"]` is ignored beside the function); approved by: maintainer (@devgyurak), 2026-12-30 in the PR #174 review, with [ADR-0027](0027-changing-database-passwords.md); architect verdict: APPROVE (architect review 2026-12-30, changes verified)
+- Amended: 2026-12-31 (#157, PR #175) - Decision 10 (after a COMMIT that fails with an `oracledb.InterfaceError` the error is `django.db.InterfaceError`, and no ROLLBACK is sent, as the code does; no change of behaviour); approved by: to be confirmed in the PR review; architect verdict: APPROVE WITH CHANGES (architect review 2026-12-31, required changes applied)
+- Amended: 2026-12-31 (#160, PR #174) - Decision 6 (beside the password function a URL in `NAME` is `tcp://`, `tcps://` or `//` only, with `@` in its query only, because other schemes call a protocol hook; a login that fails gives up the local variables of python-oracledb's frames, which hold the password; `close()` ends a call of the function under way); approved by: maintainer (@devgyurak), 2026-12-31, with [ADR-0027](0027-changing-database-passwords.md); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-31, required changes applied)
+- Amended: 2026-12-30 (#160, PR #174) - Decision 6 (`USER` is required; a credential-bearing `NAME` connect string is refused without echo; with `USER` set a URL with a scheme or leading `//` whose query value contains `@` or a valid descriptor is accepted, and an invalid descriptor or ambiguous slash address with `@` is refused without echo; a provider `CancelledError` becomes an `OperationalError` with it as cause; `OPTIONS["password"]` is ignored beside the function); approved by: maintainer (@devgyurak), 2026-12-31, after the merge of PR #174, with [ADR-0027](0027-changing-database-passwords.md); architect verdict: APPROVE (architect review 2026-12-30, changes verified)
 
 ## Context
 Issue #157 adds `django.db.backends.oracle` to the supported engines. The rules stay: Django's compiler builds the SQL without I/O (ADR-0008), a
@@ -115,10 +116,13 @@ Not looked into further: values and errors would have to be matched with those o
    Approved by the maintainer with ADR-0027.*
    *Amended 2026-12-30 (#160, PR #174): `USER` is required; a credential-bearing `NAME` connect
    string is refused without echo; with `USER` set a simple address, a `tcp://`, `tcps://` or `//`
-   URL, whose query may contain `@`, or a valid descriptor is accepted, a URL of another scheme is refused (since 2026-12-31), and an invalid descriptor
+   URL, whose query may contain `@`, or a valid descriptor is accepted, and an invalid descriptor
    or ambiguous slash address with `@` is refused without echo; the function also wins over
    `OPTIONS["password"]`; a provider `CancelledError` while our task is not cancelled becomes an
    `OperationalError` with it as cause.*
+   *Amended 2026-12-31 (#160, PR #174): beside the function a URL in `NAME` is `tcp://`, `tcps://` or `//` only, with `@` in its query only: for another scheme python-oracledb
+   calls a protocol hook, which may read a file in the event loop. With or without the function, a login that fails gives up the local variables of python-oracledb's frames, which hold
+   the password, because Django's HTML error report shows them (ADR-0027 Decision 9). `close()` ends a call of the function under way (ADR-0027 Decision 5).*
 7. **A cancel ends within a bound.** Every call that waits for the server (statement, fetch, commit, rollback, savepoint, session setup, health
    check) runs in a task of its own. The caller waits with `asyncio.wait()`, not `shield()`, and drops its reference to the task before an error leaves the frame
    (ADR-0003 Decision 4). When the caller is cancelled:
@@ -188,8 +192,10 @@ Not looked into further: values and errors would have to be matched with those o
     Text columns take NULL: Django creates them nullable on Oracle. A connection that the server closed is usually a `DatabaseError` (ADR-0003
     Decision 4), where the other databases give `OperationalError`. The classes are Django's with one deliberate difference: when a COMMIT fails for
     another reason than `ORA-02291` or `ORA-00001`, Django lets the driver's own `oracledb.DatabaseError` or `oracledb.InterfaceError` through,
-    which `except django.db.DatabaseError` does not catch; ours is `django.db.DatabaseError` (ADR-0003 Decision 4).
-    Two things follow from it: we send a ROLLBACK then and Django sends none (ADR-0005 Decision 7), and Django keeps the `on_commit()` hooks of the
+    which `except django.db.DatabaseError` does not catch; ours is an error of `django.db` (ADR-0003 Decision 4): `DatabaseError`,
+    or `InterfaceError` for an `oracledb.InterfaceError`, which only `except django.db.Error` catches. Two things follow from it: after a `DatabaseError` we
+    send a ROLLBACK and Django sends none (ADR-0005 Decision 7); after an `InterfaceError` neither does, and our driver has closed the connection *(amended
+    2026-12-31 (#157, PR #175): it said `DatabaseError` for both, and a ROLLBACK for both)*. And Django keeps the `on_commit()` hooks of the
     failed block on the connection: its next COMMIT runs them, unless a rollback or a close comes first. Ours are dropped with the block.*
     *Amended 2026-12-27 (#157, PR #166), long texts, measured on 23.26, the same for Django and for us: a text of more than 32,767 bytes fails with
     `ORA-01461` where the SQL has it in an expression: in `abulk_create()` (`TO_NCLOB(...)`), in `abulk_update()` (`CASE WHEN`), and in `asave()` and

@@ -1,4 +1,4 @@
-<!-- i18n: source=website/texts/site.md source-sha256=2117a701afe4 -->
+<!-- i18n: source=website/texts/site.md source-sha256=e37fb970809f -->
 # Textos del sitio web
 
 Lo que dicen las páginas del sitio web además de los documentos del repositorio. `scripts/content.mjs` lo lee: un texto por línea y los mismos nombres en cada idioma.
@@ -54,10 +54,10 @@ Lo que dicen las páginas del sitio web además de los documentos del repositori
 - `search.releases`: Todas las versiones de Asyncopation, la capa de ejecución asíncrona para el ORM de Django: novedades, correcciones, seguridad y cambios incompatibles.
 - `search.setup`: Instala Asyncopation para PostgreSQL, MySQL, MariaDB u Oracle, envuelve la aplicación ASGI de tu proyecto Django y ajusta los pools de conexiones.
 - `search.migration`: Migra un proyecto Django de aget(), asave() y sync_to_async a Asyncopation, vista por vista: qué cambiar y qué se comporta de otra manera.
-- `search.reading`: Ejecuta cualquier QuerySet de Django sin un hilo: aq(queryset).alist(), streaming de muchas filas con aiterator(), prefetch de relaciones y SQL directo.
+- `search.reading`: Ejecuta cualquier QuerySet de Django sin un hilo: await aq(queryset).alist(), streaming de muchas filas con aiterator(), prefetch de relaciones y SQL directo.
 - `search.relations`: Carga relaciones y campos diferidos en código Django asíncrono con afetch(): una consulta para muchos objetos y un error en vez de una consulta oculta.
 - `search.writing`: Crea, guarda, actualiza y elimina modelos de Django en vistas asíncronas con acreate(), asave(), escrituras masivas, adelete() y relaciones muchos a muchos.
-- `search.transactions`: async_atomic es transaction.atomic para Django asíncrono: savepoints, on_commit, errores y cancelación, y consultas en paralelo con asyncio.gather.
+- `search.transactions`: async_atomic es transaction.atomic para Django asíncrono: savepoints, on_commit y cancelación. Fuera del bloque, asyncio.gather ejecuta consultas en paralelo.
 - `search.sessions`: Lee y escribe las sesiones de base de datos de Django en vistas asíncronas sin un hilo: un ajuste las lleva a las conexiones asíncronas de Asyncopation.
 - `search.authentication`: Lee el usuario, comprueba permisos e inicia sesión desde vistas asíncronas de Django en conexiones asíncronas, con un reemplazo de ModelBackend.
 - `search.api-frameworks`: Usa Asyncopation con django-ninja, adrf (Django REST framework), django-modern-rest y django-bolt: ejemplos probados y adaptadores de paginación.

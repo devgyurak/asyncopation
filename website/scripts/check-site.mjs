@@ -21,7 +21,7 @@ for (const name of readdirSync(DIST, { recursive: true })) {
   const ids = new Set([...html.matchAll(/\sid="([^"]*)"/g)].map(([, id]) => decode(id)));
   const links = [...html.matchAll(/\s(?:href|src)="([^"]*)"/g)].map(([, url]) => decode(url));
   const code = new Set([...html.matchAll(/<code[^>]*>(.*?)<\/code>/gs)].map(([, text]) => flat(decode(text.replace(/<[^>]*>/g, '')))));
-  pages.set(`/${name.replace(/index\.html$/, '')}`, { ids, links, code, alerts: /\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/.test(html) });
+  pages.set(`/${name.replace(/index\.html$/, '')}`, { ids, links, code, alerts: /\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/.test(html.replace(/<(pre|code|button)\b.*?<\/\1>/gs, '')) });
 }
 
 const problems = new Set();

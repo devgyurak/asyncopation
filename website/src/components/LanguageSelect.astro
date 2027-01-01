@@ -1,10 +1,15 @@
 ---
+import config from 'virtual:starlight/user-config';
 import Default from '@astrojs/starlight/components/LanguageSelect.astro';
 
 // The page for a wrong address exists once, with links to the start of every language. Without a script the menu does
 // nothing (Head.astro hides it), so links take its place.
-const { entry, head } = Astro.locals.starlightRoute;
-const others = head.flatMap(({ attrs }) => (attrs?.rel === 'alternate' && attrs.hreflang !== 'x-default' ? [attrs] : []));
+const { entry, locale } = Astro.locals.starlightRoute;
+const page = Astro.url.pathname.slice(locale ? locale.length + 1 : 0);
+const languages = Object.entries(config.locales).map(([code, { lang }]) => ({
+  href: `${code === 'root' ? '' : `/${code}`}${page}`,
+  lang,
+}));
 ---
 
 {
@@ -12,9 +17,9 @@ const others = head.flatMap(({ attrs }) => (attrs?.rel === 'alternate' && attrs.
     <>
       <Default />
       <noscript>
-        {others.map(({ href, hreflang }) => (
-          <a href={new URL(String(href)).pathname} hreflang={String(hreflang)}>
-            {String(hreflang).slice(0, 2).toUpperCase()}
+        {languages.map(({ href, lang }) => (
+          <a {href} hreflang={lang}>
+            {lang.slice(0, 2).toUpperCase()}
           </a>
         ))}
       </noscript>

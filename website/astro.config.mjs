@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { satteri } from '@astrojs/markdown-satteri';
 import sitemap from '@astrojs/sitemap';
 import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
@@ -38,7 +39,7 @@ export default defineConfig({
   site: address,
   trailingSlash: 'always',
   // The text as it is written: with typographic dashes and quotes, `--parallel` in our own <code> became `–parallel`.
-  markdown: { smartypants: false },
+  markdown: { processor: satteri({ features: { smartPunctuation: false } }) },
   integrations: [
     // As Starlight adds it, but without the release notes, which are English, at the addresses of other languages.
     sitemap({

@@ -1,4 +1,4 @@
-<!-- i18n: source=website/texts/site.md source-sha256=2117a701afe4 -->
+<!-- i18n: source=website/texts/site.md source-sha256=e37fb970809f -->
 # 웹사이트 문구
 
 저장소 문서에 없는 웹사이트 문구. `scripts/content.mjs`가 읽는다. 한 줄에 문구 하나이고, 이름은 모든 언어에서 같다.
@@ -54,10 +54,10 @@
 - `search.releases`: Django ORM의 비동기 실행 계층 Asyncopation의 전체 릴리스: 새 기능, 수정, 보안 안내, 호환되지 않는 변경. 영어로만 제공한다.
 - `search.setup`: PostgreSQL, MySQL, MariaDB, Oracle용 Asyncopation을 설치하고, Django 프로젝트의 ASGI 애플리케이션을 감싸고, 커넥션 풀 크기를 정하는 방법.
 - `search.migration`: aget(), asave(), sync_to_async를 쓰는 Django 프로젝트를 뷰 하나씩 Asyncopation으로 옮기는 방법. 바꿀 호출, 다르게 동작하는 것, 알려진 제한.
-- `search.reading`: 모든 Django QuerySet을 스레드 없이 실행한다. aq(queryset).alist()로 읽고, aiterator()로 많은 행을 스트리밍하고, prefetch와 raw SQL을 쓰는 방법.
+- `search.reading`: 모든 Django QuerySet을 스레드 없이 실행한다. await aq(queryset).alist()로 읽고, aiterator()로 많은 행을 스트리밍하고, prefetch와 raw SQL을 쓰는 방법.
 - `search.relations`: async Django 코드에서 afetch()로 관계와 지연된 필드를 로드한다. 여러 객체를 쿼리 한 번으로 로드하고, 숨은 쿼리 대신 예외가 난다.
 - `search.writing`: async 뷰에서 Django 모델을 만들고, 저장하고, 수정하고, 삭제한다. acreate(), asave(), 여러 행 쓰기, adelete(), 다대다 관계를 다룬다.
-- `search.transactions`: async_atomic은 async Django를 위한 transaction.atomic이다. 세이브포인트, on_commit, 오류와 취소, asyncio.gather로 쿼리를 병렬로 실행하는 방법.
+- `search.transactions`: async_atomic은 async Django를 위한 transaction.atomic이다. 세이브포인트, on_commit, 오류와 취소를 다룬다. 블록 밖에서는 asyncio.gather로 쿼리를 병렬로 실행한다.
 - `search.sessions`: async 뷰에서 Django 데이터베이스 세션을 스레드 없이 읽고 쓴다. 설정 하나로 세션이 Asyncopation의 비동기 연결을 쓴다.
 - `search.authentication`: async Django 뷰에서 사용자를 읽고, 권한을 확인하고, 로그인하는 쿼리를 비동기 연결로 실행한다. Django의 ModelBackend를 대신하는 백엔드.
 - `search.api-frameworks`: django-ninja, adrf(Django REST framework), django-modern-rest, django-bolt에서 Asyncopation을 쓰는 방법. 테스트한 예제와 페이지네이션 어댑터.

@@ -144,11 +144,16 @@ function unbroken(text) {
 }
 
 /** GitHub's alert boxes as Starlight's asides. */
-const asides = (text) =>
-  text.replace(/^> \[!([A-Z]+)\]\n((?:>.*\n?)*)/gm, (_, kind, body) => {
-    const lines = body.trimEnd().split('\n').map((line) => line.replace(/^> ?/, ''));
-    return `:::${ASIDES[kind]}\n${lines.join('\n')}\n:::\n`;
-  });
+function asides(text) {
+  for (const { type, position } of parse(text).children.reverse()) {
+    const box = text.slice(position.start.offset, position.end.offset);
+    const [first, kind] = box.match(/^> \[!([A-Z]+)\]\n/) ?? [];
+    if (type !== 'blockquote' || !ASIDES[kind]) continue;
+    const body = box.slice(first.length).replace(/^> ?/gm, '');
+    text = `${text.slice(0, position.start.offset)}:::${ASIDES[kind]}\n${body}\n:::${text.slice(position.end.offset)}`;
+  }
+  return text;
+}
 
 // -- pages -----------------------------------------------------------------------------------------------------
 
@@ -191,13 +196,28 @@ function writeGuides() {
   }
 }
 
+/** The sections of the CHANGELOG below `## [X.Y.Z] - date`, with every heading one level higher. */
+function sections() {
+  const text = read('CHANGELOG.md');
+  const headings = parse(text).children.filter((node) => node.type === 'heading');
+  const versions = headings.filter(({ depth }) => depth === 2);
+  return versions.map(({ position }, index) => {
+    const start = position.end.offset;
+    const end = versions[index + 1]?.position.start.offset ?? text.length;
+    let body = text.slice(start, end);
+    for (const { depth, position: at } of headings.toReversed()) {
+      const offset = at.start.offset - start;
+      if (depth > 2 && offset >= 0 && offset < body.length) body = body.slice(0, offset) + body.slice(offset + 1);
+    }
+    return { heading: text.slice(position.start.offset, start), body };
+  });
+}
+
 function writeReleases() {
-  const sections = read('CHANGELOG.md').split(/^## /m).slice(1);
   const releases = [];
-  for (const section of sections) {
-    const [, version, date] = section.match(/^\[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})\n/) ?? [];
+  for (const { heading, body } of sections()) {
+    const [, version, date] = heading.match(/^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})$/) ?? [];
     if (!version) continue;
-    const body = section.slice(section.indexOf('\n') + 1).replace(/^##(#+) /gm, '#$1 ');
     const links = `${date} · [GitHub](${REPOSITORY}/releases/tag/v${version}) · [PyPI](${PYPI}/${version}/)`;
     const description = summary(parse(body));
     const data = { title: version, description, slug: `releases/${version}`, editUrl: false };

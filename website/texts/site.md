@@ -56,7 +56,7 @@ What the pages of the website say beside the documents of the repository. `scrip
 - `search.reading`: Run any Django QuerySet without a thread: await aq(queryset).alist(), stream many rows with aiterator(), prefetch relations, and run raw SQL.
 - `search.relations`: Load relations and deferred fields in async Django code with afetch(): one query for many objects, and an error instead of a hidden query.
 - `search.writing`: Create, save, update and delete Django models in async views with acreate(), asave(), bulk writes and adelete(), including many-to-many relations.
-- `search.transactions`: async_atomic is transaction.atomic for async Django: savepoints, on_commit, errors and cancellation, and queries in parallel with asyncio.gather.
+- `search.transactions`: async_atomic is transaction.atomic for async Django: savepoints, on_commit, errors and cancellation. Outside a block, asyncio.gather runs queries in parallel.
 - `search.sessions`: Read and write Django's database sessions in async views without a thread: one setting keeps them on the async connections of Asyncopation.
 - `search.authentication`: Read the user, check permissions and log in from async Django views on async connections, with a replacement for Django's ModelBackend.
 - `search.api-frameworks`: Use Asyncopation with django-ninja, adrf (Django REST framework), django-modern-rest and django-bolt: tested examples and pagination adapters.

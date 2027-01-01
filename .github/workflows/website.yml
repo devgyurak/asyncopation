@@ -95,6 +95,14 @@ jobs:
         with:
           name: site
           path: website/dist/
+      # Here, after the wait for the concurrency group: a run that is late, or is repeated, must not bring back old documents.
+      - name: no newer release is on PyPI
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          latest="$(curl -fsS --retry 5 https://pypi.org/pypi/django-asyncopation/json | jq -er .info.version)"
+          newest="$(printf '%s\n' "${TAG#v}" "$latest" | sort -V | tail -n 1)"
+          [ "$newest" = "${TAG#v}" ] || { echo "::error::$TAG is older than $latest, the release on PyPI"; exit 1; }
       - run: npx wrangler deploy
         working-directory: website
         env:

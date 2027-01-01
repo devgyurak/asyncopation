@@ -182,7 +182,9 @@ borrow, as the cause of the `PoolTimeout`), so it does not cancel the caller. Th
 function that catches a cancellation and returns a password does not undo it: the call has timed out,
 or its caller is cancelled, all the same. Closing a pool cancels the calls under way.
 For `kill_on_cancel` an attempt has 5 seconds, the call included; when it fails, that is only logged.
-The error stored for PostgreSQL is cleared by the next success and by `close()`.
+The error stored for PostgreSQL is cleared by the next success and by `close()`. On MySQL and MariaDB the
+login limit `OPTIONS["connect_timeout"]` of `setup()` and of the first query does not count the function's
+time ([MySQL](mysql.md#driver-and-options)); the pool `timeout` above does.
 
 On MySQL and MariaDB the returned password must fit in `latin1`: any other text raises a `ValueError`
 naming the function and `latin1`, never the value.

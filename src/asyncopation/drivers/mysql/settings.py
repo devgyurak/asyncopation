@@ -109,6 +109,7 @@ class MySQLConfig:
     isolation_level: str | None  # None: keep the server default
     server_side_cursors: bool
     health_checks: bool
+    connect_timeout: Any
     kill_on_cancel: bool = False
     user_init_command: str = ""
     password_function: Any = field(default=None, repr=False)
@@ -243,6 +244,7 @@ def build_config(
         isolation_level=isolation_level or None,
         server_side_cursors=not settings_dict.get("DISABLE_SERVER_SIDE_CURSORS", False),
         health_checks=bool(settings_dict.get("CONN_HEALTH_CHECKS")),
+        connect_timeout=kwargs.get("connect_timeout", 10),
         kill_on_cancel=asyncopation.get("kill_on_cancel", False),
         user_init_command=user_init_command,
         password_function=password_function,

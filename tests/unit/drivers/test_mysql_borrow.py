@@ -82,7 +82,7 @@ async def test_min_size_connections_are_filled_after_the_empty_pool_is_created()
     assert outcome.error is None
     assert outcome.create_minsize == 0
     assert outcome.pool_minsize == 2
-    assert outcome.filled == [2]
+    assert outcome.connections == 2
     assert outcome.driver_open is True
 
 

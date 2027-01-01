@@ -18,12 +18,19 @@ class FakeRaw:
         self.ping_calls: list[bool] = []
         self._ping_error = ping_error
 
+    async def connect(self) -> None:
+        self.connected = True
+
     async def ping(self, reconnect: bool = True) -> None:
         self.ping_calls.append(reconnect)
         if self._ping_error is not None:
             raise self._ping_error
 
     async def ensure_closed(self) -> None:
+        self.closed = True
+        self.connected = False
+
+    def close(self) -> None:
         self.closed = True
         self.connected = False
 
@@ -47,6 +54,7 @@ class FakePool:
         self.size = len(raws)
         self.freesize = len(raws)
         self._minsize = 0
+        self._free: list[Any] = []
         self.cond = _FakeCond()
         self.fill_error: BaseException | None = None
         self.filled: list[int] = []
@@ -150,7 +158,7 @@ class FillOutcome:
     error: BaseException | None
     create_minsize: Any
     pool_minsize: int
-    filled: list[int]
+    connections: int
     closed: bool
     waited: bool
     driver_open: bool
@@ -165,16 +173,21 @@ async def open_and_fill(error: BaseException | None = None) -> FillOutcome:
 
     seen: dict[str, Any] = {}
     pool = FakePool([])
-    pool.fill_error = error
 
     async def create_pool(**kwargs: Any) -> FakePool:
         seen.update(kwargs)
         return pool
 
+    def connection(**kwargs: Any) -> FakeRaw:
+        if error is not None:
+            raise error
+        return FakeRaw()
+
     driver = offline_my_driver(None, ASYNCOPATION={"pool": {"min_size": 2, "max_size": 4}})
     raised: BaseException | None = None
     with (
         mock.patch("asyncmy.create_pool", create_pool),
+        mock.patch("asyncmy.connection.Connection", connection),
         mock.patch.object(
             MySQLDriver, "_probe", mock.AsyncMock(return_value=server_data(MYSQL_8_4))
         ),
@@ -187,7 +200,7 @@ async def open_and_fill(error: BaseException | None = None) -> FillOutcome:
         raised,
         seen.get("minsize"),
         pool._minsize,
-        list(pool.filled),
+        len(pool._free),
         pool.closed,
         pool.waited,
         driver._pool is not None,
@@ -209,9 +222,13 @@ async def create_pool_kwargs(
         seen.update(kwargs)
         return FakePool([])
 
+    def connection(**kwargs: Any) -> FakeRaw:
+        return FakeRaw()
+
     driver = offline_my_driver(None, ASYNCOPATION={"pool": pool_options})
     with (
         mock.patch("asyncmy.create_pool", create_pool),
+        mock.patch("asyncmy.connection.Connection", connection),
         mock.patch.object(
             MySQLDriver,
             "_probe",

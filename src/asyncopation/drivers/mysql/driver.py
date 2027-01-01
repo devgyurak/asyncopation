@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import suppress
 from typing import Any, NoReturn
 
 import asyncmy
+import asyncmy.connection
 from django.db import OperationalError
 
 from asyncopation._django.mysql import MYSQL_SERVER_DATA_SQL
@@ -14,14 +16,160 @@ from asyncopation.drivers import passwords
 from asyncopation.drivers.base import Capabilities, PoolStats
 from asyncopation.drivers.errors import clear_library_frames
 from asyncopation.drivers.mysql.connection import MySQLConnection
-from asyncopation.drivers.mysql.errors import is_disconnect, raise_translated
+from asyncopation.drivers.mysql.errors import is_disconnect, raise_login_timeout, raise_translated
 from asyncopation.drivers.mysql.kill import Killer
 from asyncopation.drivers.mysql.server_data import MySQLServerData
 from asyncopation.drivers.mysql.settings import MySQLConfig, build_config
 
 _CLOSE_TIMEOUT = 5.0  # seconds a close waits for borrowed connections before terminating them
+# A small margin lets asyncmy's own TCP and TLS connect_timeout deadlines fire first when they
+# do (keeping their OperationalError 2003); this outer deadline bounds the phases asyncmy leaves
+# unbounded.
+_LOGIN_TIMEOUT_MARGIN = 0.05
 
 logger = logging.getLogger("asyncopation.drivers.mysql")
+
+
+class _LoginDeadline:
+    """One connection attempt's ``connect_timeout``, from TCP through the session setup queries.
+
+    The password function's own await is paused out of this deadline (ADR-0027 Decision 6): it
+    keeps the pool ``timeout`` as its only limit. A caller's cancellation or enclosing
+    ``asyncio.timeout`` is not its own and propagates unchanged. Values asyncmy rejects leave the
+    deadline off so asyncmy reports its own configuration error; a boolean is rejected here with
+    ``ValueError`` (asyncmy would accept ``True`` as one second).
+    """
+
+    __slots__ = ("_entered", "_timeout")
+
+    def __init__(self, limit: Any) -> None:
+        if isinstance(limit, bool):
+            raise ValueError("connect_timeout should be >0 and <=31536000")
+        valid = isinstance(limit, (int, float)) and 0 < limit <= 31536000
+        self._timeout: asyncio.Timeout | None = (
+            asyncio.timeout(limit + _LOGIN_TIMEOUT_MARGIN) if valid else None
+        )
+        self._entered = False
+
+    async def __aenter__(self) -> _LoginDeadline:
+        if self._timeout is not None:
+            await self._timeout.__aenter__()
+        self._entered = True
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: Any,
+    ) -> bool | None:
+        try:
+            if self._timeout is None:
+                return None
+            return await self._timeout.__aexit__(exc_type, exc_val, exc_tb)
+        finally:
+            self._entered = False
+
+    def expired(self) -> bool:
+        return self._timeout is not None and self._timeout.expired()
+
+    def pause(self) -> float | None:
+        """Stop the timer while the password function runs; its remaining seconds, or None."""
+        timeout = self._timeout
+        if timeout is None or not self._entered:
+            return None
+        when = timeout.when()
+        if when is None:
+            return None
+        remaining = when - asyncio.get_running_loop().time()
+        timeout.reschedule(None)
+        return max(remaining, 0.0)
+
+    def resume(self, remaining: float | None) -> None:
+        if remaining is not None and self._timeout is not None and self._entered:
+            self._timeout.reschedule(asyncio.get_running_loop().time() + remaining)
+
+
+class _LoginPassword:
+    """The project's password function as asyncmy calls it during one login of ``open()``.
+
+    It pauses `deadline` during the call, so a slow function does not consume the connection's
+    ``connect_timeout``. A fresh adapter is used for each connection attempt; later borrows call
+    the original ``PasswordFunction`` directly.
+    """
+
+    __slots__ = ("_deadline", "_password")
+
+    def __init__(self, password: passwords.PasswordFunction, deadline: _LoginDeadline) -> None:
+        self._password = password
+        self._deadline: _LoginDeadline | None = deadline
+
+    async def __call__(self) -> str:
+        deadline = self._deadline
+        if deadline is None:
+            return await self._password()
+        remaining = deadline.pause()
+        try:
+            return await self._password()
+        finally:
+            deadline.resume(remaining)
+            self._deadline = None
+
+
+def _abort_connection(raw: Any, close: Any = None) -> None:
+    """Close a connection at once: abort its transport instead of a TLS close_notify wait."""
+    transport = getattr(raw, "_transport", None)
+    abort = getattr(transport, "abort", None)
+    if abort is not None:
+        with suppress(Exception):
+            abort()
+    closer = raw.close if close is None else close
+    closer()
+
+
+async def _connect_raw(
+    config: MySQLConfig,
+    password: _LoginPassword | None,
+    *,
+    pooled: bool,
+    sql_auto_is_null: bool = False,
+    abort_until_done: bool = False,
+) -> Any:
+    """Open one asyncmy connection; a failed or cancelled login aborts its transport.
+
+    A graceful ``Connection.close()`` of an established TLS connection sends close_notify and can
+    wait 30 s for a silent server; the driver closes failed logins and a failed warm-up at once.
+    The aborting ``close`` stays on the instance after ``connect()`` when ``abort_until_done`` is
+    set (the probe keeps it through its ``SELECT``), and the caller removes it.
+    """
+    if pooled:
+        raw = asyncmy.connection.Connection(
+            **_with_password(config.pooled_kwargs(sql_auto_is_null=sql_auto_is_null), password)
+        )
+    else:
+        raw = asyncmy.connection.Connection(**_with_password(config.conn_kwargs, password))
+    original_close = raw.close
+
+    def aborting_close() -> None:
+        _abort_connection(raw, original_close)
+
+    raw.close = aborting_close
+    try:
+        await raw.connect()
+    except BaseException:
+        _abort_connection(raw, original_close)
+        raw.__dict__.pop("close", None)
+        raise
+    if not abort_until_done:
+        raw.__dict__.pop("close", None)
+    return raw
+
+
+async def _connect_pool_member(
+    config: MySQLConfig, password: _LoginPassword | None, *, sql_auto_is_null: bool
+) -> Any:
+    """One direct connection of the ``min_size`` warm-up (tests spy on this hook)."""
+    return await _connect_raw(config, password, pooled=True, sql_auto_is_null=sql_auto_is_null)
 
 
 class MySQLDriver:
@@ -88,7 +236,7 @@ class MySQLDriver:
                     config.pooled_kwargs(sql_auto_is_null=data.sql_auto_is_null), password
                 ),
             )
-            await _fill_pool(pool, config.pool_kwargs["minsize"])
+            await _fill_pool(pool, config, password, sql_auto_is_null=data.sql_auto_is_null)
         except Exception as exc:
             clear_library_frames(exc, "asyncmy")
             if pool is not None:
@@ -223,19 +371,40 @@ class MySQLDriver:
         )
 
     async def _probe(self, password: passwords.PasswordFunction | None) -> MySQLServerData:
-        """First, direct connection: runs Django's ``mysql_server_data`` ``SELECT`` once."""
+        """First, direct connection: runs Django's ``mysql_server_data`` ``SELECT`` once.
+
+        The connection and its query are one login under ``connect_timeout``; the password
+        function's own time is not counted (ADR-0027 Decision 6).
+        """
+        config = self._config
         original: BaseException | None = None
         data: MySQLServerData | None = None
+        row: Any = None
+        raw: Any = None
+        deadline = _LoginDeadline(config.connect_timeout)
+        limited_password = None if password is None else _LoginPassword(password, deadline)
         try:
-            raw = await asyncmy.connect(**_with_password(self._config.conn_kwargs, password))
-            try:
-                async with raw.cursor() as cursor:
-                    await cursor.execute(MYSQL_SERVER_DATA_SQL)
-                    row = await cursor.fetchone()
-            finally:
-                await raw.ensure_closed()
+            async with deadline:
+                raw = await _connect_raw(
+                    config, limited_password, pooled=False, abort_until_done=True
+                )
+                try:
+                    async with raw.cursor() as cursor:
+                        await cursor.execute(MYSQL_SERVER_DATA_SQL)
+                        row = await cursor.fetchone()
+                    raw.__dict__.pop("close", None)
+                    await raw.ensure_closed()
+                    raw = None
+                except BaseException:
+                    if raw is not None:
+                        _abort_connection(raw)
+                        raw.__dict__.pop("close", None)
+                        raw = None
+                    raise
             data = MySQLServerData.from_row(row)
         except Exception as exc:
+            if isinstance(exc, TimeoutError) and deadline.expired():
+                raise_login_timeout(exc, config.connect_timeout, config.alias)
             clear_library_frames(exc, "asyncmy")
             original = passwords.password_error(exc)
             if original is None:
@@ -252,9 +421,7 @@ class MySQLDriver:
         return data
 
 
-def _with_password(
-    kwargs: dict[str, Any], password: passwords.PasswordFunction | None
-) -> dict[str, Any]:
+def _with_password(kwargs: dict[str, Any], password: Any) -> dict[str, Any]:
     return kwargs if password is None else {**kwargs, "password_creator": password}
 
 
@@ -372,18 +539,51 @@ def _raise_acquire_error(exc: Exception, alias: str) -> NoReturn:
         del exc  # no reference cycle through its traceback (see `raise_as`)
 
 
-async def _fill_pool(pool: Any, min_size: int) -> None:
+async def _fill_pool(
+    pool: Any,
+    config: MySQLConfig,
+    password: passwords.PasswordFunction | None,
+    *,
+    sql_auto_is_null: bool,
+) -> None:
     """Fill ``min_size`` connections of a pool created with ``minsize=0``.
 
     Creating a pool with a non-zero ``minsize`` loses the pool handle when a later initial
     connection fails inside ``asyncmy.create_pool``; filling it here leaves the handle for
-    ``_close_pool`` to close the connections that were already opened.
+    ``_close_pool`` to close the connections that were already opened. Each connection is opened
+    directly under its own ``connect_timeout`` deadline and added to the pool's free list;
+    ``fill_free_pool(False)`` also recycles old or broken free connections and could open more
+    than one connection under a single deadline.
     """
+    min_size = config.pool_kwargs["minsize"]
     if not min_size:
         return
     pool._minsize = min_size
-    async with pool.cond:
-        await pool.fill_free_pool(False)
+    for _ in range(min_size):
+        deadline = _LoginDeadline(config.connect_timeout)
+        limited = None if password is None else _LoginPassword(password, deadline)
+        raw: Any = None
+        try:
+            async with deadline:
+                raw = await _connect_pool_member(
+                    config,
+                    limited,
+                    sql_auto_is_null=sql_auto_is_null,
+                )
+                pool._free.append(raw)
+                raw = None
+        except TimeoutError as exc:
+            if raw is not None:
+                _abort_connection(raw)
+                raw = None
+            if deadline.expired():
+                raise_login_timeout(exc, config.connect_timeout, config.alias)
+            raise
+        except BaseException:
+            if raw is not None:
+                _abort_connection(raw)
+                raw = None
+            raise
 
 
 async def _close_pool(pool: Any) -> None:
@@ -395,6 +595,7 @@ async def _close_pool(pool: Any) -> None:
     closed abruptly without waiting for a TLS close_notify.
     """
     pool.close()
+    _abort_pool_connections(pool)
     closing = asyncio.ensure_future(pool.wait_closed())
     cancelled: list[asyncio.CancelledError] = []
     loop = asyncio.get_running_loop()
@@ -422,14 +623,25 @@ async def _close_pool(pool: Any) -> None:
             break
     if not closing.cancelled():
         closing.exception()  # consume it; the open's own failure is what gets raised
+    _abort_pool_connections(pool)
     for name in ("_free", "_used"):
         connections = getattr(pool, name, None)
         if connections is None:
             continue
         while connections:
-            connections.pop().close()
+            _abort_connection(connections.pop())
     if cancelled:
         raise cancelled[-1]
+
+
+def _abort_pool_connections(pool: Any) -> None:
+    """Abort every connection the pool still holds; a TLS close_notify wait is skipped."""
+    for name in ("_free", "_used"):
+        connections = getattr(pool, name, None)
+        if connections is None:
+            continue
+        for connection in list(connections):
+            _abort_connection(connection)
 
 
 async def _drop(pool: Any, raw: Any) -> None:

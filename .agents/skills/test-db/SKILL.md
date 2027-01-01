@@ -21,6 +21,7 @@ PostgreSQL and Oracle through their admin connections. It is read from
 
 `harness/settings.py` reads `ASYNCOPATION_DB` (backend), `ASYNCOPATION_DB_HOST`,
 `ASYNCOPATION_DB_NAME` (the e2e/bench servers point at the test database),
+`ASYNCOPATION_TEST_DB_NAME` (the name of the test database, default `test_asyncopation`),
 `ASYNCOPATION_DB_USER` (default `asyncopation`; the e2e lifespan server on MySQL/MariaDB logs in as
 its own `e2e_<epoch>_<hex>` user so its processlist sessions are countable),
 `ASYNCOPATION_ASGI_HANDLER` (`django`: the site runs on Django's ASGI handler, not ours), `ASYNCOPATION_CONN_MAX_AGE`, `ASYNCOPATION_DB_POOL` (the pool's `max_size`; on PostgreSQL and Oracle it turns on
@@ -101,9 +102,12 @@ connections to the test database, so `DROP DATABASE` / `--create-db` work right 
 
 pytest-django creates `test_asyncopation` and keeps it between runs (`--reuse-db`); use
 `uv run pytest --create-db` after model changes. Sessions in other worktrees share these servers:
-give a run its own test database with a settings module that overrides
-`DATABASES["default"]["TEST"]["NAME"]` (`PYTHONPATH=<dir> uv run pytest --ds=<module>`;
-`ASYNCOPATION_DB_NAME` does not rename the test database).
+give a run its own test database with `ASYNCOPATION_TEST_DB_NAME=test_asyncopation_<name>`
+(`ASYNCOPATION_DB_NAME` does not rename the test database; on Oracle neither has an effect).
+
+`make test-int` runs in several processes (pytest-xdist, `PYTEST_WORKERS`). Each worker creates and keeps a
+database of its own, `test_asyncopation_gw0`, `test_asyncopation_gw1`, ..., so `PYTEST_ARGS=--create-db` is needed
+there too after model changes. Oracle and the proxies run in one process, and the integration tests fail with `-n` there.
 
 MySQL/MariaDB sync side needs `mysqlclient` (`uv sync --group mysql-sync`, plus
 `brew install mysql-client pkg-config` on macOS). With it installed, also run

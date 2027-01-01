@@ -1,0 +1,24 @@
+---
+import Default from '@astrojs/starlight/components/Footer.astro';
+import Maintainer from './Maintainer.astro';
+
+// The landing page has its own end.
+const landing = Boolean(Astro.locals.starlightRoute.entry.data.hero);
+---
+
+{
+  !landing && (
+    <>
+      <Default />
+      <div class="end"><Maintainer /></div>
+    </>
+  )
+}
+
+<style>
+  .end {
+    margin-top: 2rem;
+    padding-block: 1.25rem;
+    border-top: 1px solid var(--sl-color-gray-6);
+  }
+</style>

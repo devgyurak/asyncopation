@@ -9,7 +9,7 @@
 
 **Truly asynchronous execution for the Django ORM**
 
-[Quick start](#quick-start) · [Guide](#guide) · [Moving from Django's async ORM](docs/guide/migration.md) · [API reference](docs/guide/reference.md) · [Spanish](README-ES.md) · [Korean](README-KO.md) · [Portuguese](README-PT.md)
+[Website](https://asyncopation.devgyurak.com/) · [Quick start](#quick-start) · [Guide](#guide) · [Moving from Django's async ORM](docs/guide/migration.md) · [API reference](docs/guide/reference.md) · [Spanish](README-ES.md) · [Korean](README-KO.md) · [Portuguese](README-PT.md)
 
 [![CI](https://github.com/devgyurak/asyncopation/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/devgyurak/asyncopation/actions/workflows/ci.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-4A515B)](pyproject.toml)
@@ -134,6 +134,8 @@ behind your back: `book.author` needs `select_related("author")` or `await book.
 
 ## Guide
 
+The guide is also on **[asyncopation.devgyurak.com](https://asyncopation.devgyurak.com/)**, with search.
+
 | Page | |
 |---|---|
 | [Setup](docs/guide/setup.md) | installation, ASGI, connection pools |
@@ -201,6 +203,7 @@ make test-e2e               # boots uvicorn on the harness site and the API fram
 make bench-micro            # in-process micro-benchmarks
 make bench                  # k6 load test: WSGI vs ASGI core vs Asyncopation
 make bench-external-wait    # connections while requests wait for another service (PostgreSQL)
+make website                # the website from the guide, with its links checked (needs node)
 make help                   # everything else
 ```
 
@@ -213,12 +216,12 @@ run `ASYNCOPATION_REQUIRE_MYSQLDB=1 uv run pytest tests/unit/django_drift tests/
 MySQL wrapper drift suite and the "no `MySQLdb` is loaded" checks only mean something there (CI runs
 them in the integration and Django-main jobs).
 
-`harness/settings.py` reads `ASYNCOPATION_DB`, `ASYNCOPATION_DB_HOST`, `ASYNCOPATION_DB_NAME`,
+`harness/settings.py` reads `ASYNCOPATION_DB`, `ASYNCOPATION_DB_HOST`, `ASYNCOPATION_DB_NAME`, `ASYNCOPATION_TEST_DB_NAME`,
 `ASYNCOPATION_DB_USER`, `ASYNCOPATION_CONN_MAX_AGE`, `ASYNCOPATION_DB_POOL` and `ASYNCOPATION_LOG_LEVEL`. On MySQL/MariaDB the
 e2e lifespan tests log the server in, and the `kill_on_cancel` tests the driver, as a user of its own, created through the container's root
 account (`ASYNCOPATION_DB_ROOT_PASSWORD`, default `asyncopation`; see the `test-db` skill).
 
-Tooling: uv, pytest (+ pytest-asyncio, pytest-django, pytest-timeout, Hypothesis), ruff (format + lint),
+Tooling: uv, pytest (+ pytest-asyncio, pytest-django, pytest-timeout, pytest-xdist, Hypothesis), ruff (format + lint),
 ty (types), import-linter (layers), project guards in `tools/guards`, k6 (load).
 
 </details>

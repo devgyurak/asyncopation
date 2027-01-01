@@ -877,7 +877,7 @@ async def _stream_nan(conn: Any, nan: float) -> None:
 
 
 async def probe_connection_state_after_open() -> tuple[int, list[bool]]:
-    """(probe connections made by `open()`, whether each was closed when `open()` returned)."""
+    """(direct connections made by `open()`, whether each was closed when `open()` returned)."""
     from tests.support.mysql_env import tracked_direct_connections
 
     with tracked_direct_connections() as seen:
@@ -1171,3 +1171,44 @@ async def asyncmy_pool_warmup_facts() -> PoolWarmupFacts:
         pool.freesize,
         pool._closed,
     )
+
+
+@dataclass(frozen=True)
+class IncrementalWarmupFacts:
+    sizes: tuple[int, ...]
+    freesizes: tuple[int, ...]
+    minsize: int
+
+
+async def asyncmy_incremental_warmup_facts() -> IncrementalWarmupFacts:
+    """Connecting directly and appending to ``Pool._free`` raises ``size``/``freesize`` by one each."""
+    import asyncmy
+    import asyncmy.connection
+
+    from asyncopation.drivers.mysql.settings import build_config
+    from tests.support.mysql_env import my_settings
+
+    config = build_config("default", my_settings(), use_tz=True, time_zone="UTC")
+    pool: Any = await asyncmy.create_pool(
+        minsize=0,
+        maxsize=2,
+        pool_recycle=config.pool_kwargs["pool_recycle"],
+        **config.pooled_kwargs(sql_auto_is_null=False),
+    )
+    sizes: list[int] = []
+    freesizes: list[int] = []
+    try:
+        pool._minsize = 2
+        for _ in range(2):
+            connection = asyncmy.connection.Connection(
+                **config.pooled_kwargs(sql_auto_is_null=False)
+            )
+            await connection.connect()
+            pool._free.append(connection)
+            sizes.append(pool.size)
+            freesizes.append(pool.freesize)
+        minsize = pool.minsize
+    finally:
+        pool.close()
+        await pool.wait_closed()
+    return IncrementalWarmupFacts(tuple(sizes), tuple(freesizes), minsize)

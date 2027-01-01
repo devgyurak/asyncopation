@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/migration.md source-sha256=4edc17955043 -->
+<!-- i18n: source=docs/guide/migration.md source-sha256=5dd86faf5295 -->
 # Como migrar do ORM assíncrono do Django
 
 No Django, `aget()`, `acreate()`, `asave()` e `async for` executam o ORM síncrono em uma thread
@@ -85,6 +85,9 @@ síncronas continuam usando a conexão do Django, em uma thread quando são cham
 - Um handler de `on_delete` personalizado recebe um collector que apenas registra e tem [uma parte dos métodos do collector do Django](writing-PT.md#o-seu-código-em-uma-exclusão).
 - Uma instrução cancelada no MySQL e no MariaDB continua sendo executada no servidor, a menos que você ative
   `kill_on_cancel` ([MySQL](mysql-PT.md)). No Oracle, uma instrução que espera por um bloqueio também continua ([Oracle](oracle-PT.md#instruções-canceladas)).
+- **Tempos limite de login no MySQL e no MariaDB.** `OPTIONS["connect_timeout"]` também limita `init_command` e a consulta de
+  sondagem de `setup()` (e da primeira consulta); um `init_command` mais lento que ele falha com `OperationalError` 2013
+  onde o `connect_timeout` do Django não o cobre ([MySQL](mysql-PT.md#driver-e-opções)).
 - Os avisos de descontinuação do Django podem apontar para um arquivo do Asyncopation em vez do seu
   ([leitura](reading-PT.md)).
 - Senhas que mudam: `DATABASES[alias]["ASYNCOPATION"]["password"]` recebe uma função assíncrona para

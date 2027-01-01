@@ -46,14 +46,18 @@ def in_flight_is(count: int) -> Callable[[], bool]:
 
 
 class LoopErrors:
-    """The contexts the running loop's exception handler received (a finalizer's error lands
-    there), restored on ``close()``."""
+    """What the running loop's exception handler was told (a finalizer's error lands there), restored on
+    ``close()``. Without the objects it names: "Task was destroyed but it is pending!" comes with the task,
+    and since Python 3.15 a weak reference without a callback still sees a task that is kept from there."""
 
     def __init__(self) -> None:
         self.loop = asyncio.get_running_loop()
         self.previous = self.loop.get_exception_handler()
         self.contexts: list[dict[str, Any]] = []
-        self.loop.set_exception_handler(lambda _loop, context: self.contexts.append(context))
+        self.loop.set_exception_handler(lambda _loop, context: self._record(context))
+
+    def _record(self, context: dict[str, Any]) -> None:
+        self.contexts.append({key: context.get(key) for key in ("message", "exception")})
 
     @property
     def exceptions(self) -> list[BaseException | None]:

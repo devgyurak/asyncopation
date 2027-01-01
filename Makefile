@@ -5,6 +5,10 @@ ASYNCOPATION_DB ?= postgresql
 SERVICES ?= postgres mysql mariadb
 BENCH_ARGS ?=
 PYTEST_ARGS ?=
+# Processes of `make test-unit` and `make test-int` (pytest-xdist): `auto` is one per core, at most 8; 0 is no worker.
+PYTEST_WORKERS ?= auto
+# One process on Oracle (the tests use the tables of one user) and behind a proxy (the run holds a lock on it).
+PARALLEL = $(if $(filter oracle,$(ASYNCOPATION_DB))$(ASYNCOPATION_DB_PROXY),,-n $(PYTEST_WORKERS) --maxprocesses 8 --dist worksteal)
 PROXY_MODES ?= pgbouncer-session pgbouncer-transaction
 # What `make test-proxy` runs through each proxy (issue #89): the measurements plus the read
 # differentials, driver transactions/streams/cancellation, executors/pins, hook counts and `async_atomic`. Tests
@@ -108,10 +112,10 @@ agents-check: ## Fail if generated agent files drifted from .agents/
 # ------------------------------------------------------------------ tests
 .PHONY: test-unit test-int test-int-all test-compose-python test-proxy test-proxysql test-e2e test
 test-unit: ## Unit tests (no DB)
-	uv run pytest tests/unit $(PYTEST_ARGS)
+	uv run pytest tests/unit $(PARALLEL) $(PYTEST_ARGS)
 
 test-int: ## Integration tests on $ASYNCOPATION_DB (needs db-up)
-	uv run pytest tests/integration $(PYTEST_ARGS)
+	uv run pytest tests/integration $(PARALLEL) $(PYTEST_ARGS)
 
 # CI gives the two halves to two jobs: ORACLE_WRITES, and ORACLE_REST for everything else.
 ORACLE_WRITES = tests/integration/deletion tests/integration/engine tests/integration/writes
@@ -159,6 +163,14 @@ TRIVY_IMAGE ?= aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5
 trivy: ## Known vulnerabilities, Dockerfile mistakes and secrets (needs docker; settings in trivy.yaml)
 	docker run --rm -v "$(CURDIR)":/src:ro -v asyncopation-trivy-cache:/root/.cache/trivy -w /src \
 	  $(TRIVY_IMAGE) fs --no-progress .
+
+# ------------------------------------------------------------------ website
+.PHONY: website website-dev
+website: ## Build the website in website/dist and check its links (needs node 22.23.4 or later)
+	cd website && npm ci --ignore-scripts && npm run build
+
+website-dev: ## The website on http://localhost:4321 (after `make website`; run it again for changed documents)
+	cd website && npm run dev
 
 # ------------------------------------------------------------------ benchmarks
 .PHONY: bench-micro bench bench-external-wait bench-free-threading bench-compare

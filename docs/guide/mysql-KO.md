@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/mysql.md source-sha256=9b5c20bb5b3a -->
+<!-- i18n: source=docs/guide/mysql.md source-sha256=7b5632cce215 -->
 # MySQL과 MariaDB
 
 > **`kill_on_cancel`부터 정한다.** 기본값은 꺼짐이다. 요청이 락을 기다리는 동안 클라이언트가 연결을 끊으면 요청은 취소되지만,
@@ -31,6 +31,23 @@
 `OPTIONS`는 mysqlclient와 함께 쓰며 `asyncmy.connect`를 기준으로 검사한다. mysqlclient만 아는 키는
 `ImproperlyConfigured`를 내고, asyncmy가 받기만 하고 무시하는 참 값의 `binary_prefix`도 그렇다. 값은 mysqlclient를 쓸 때와
 같게 디코딩된다(`TIME`은 `datetime.time`, 0000-00-00 날짜는 `None`).
+
+**로그인 제한 시간.** `OPTIONS["connect_timeout"]`(초, 기본 10)은 `setup()`이 여는 연결마다 - 첫 프로브 연결과
+`min_size` 연결 각각을 하나씩 - 그리고 `setup()` 없이 프로세스의 첫 쿼리가 여는 연결을 제한한다. TCP 연결과 TLS
+핸드셰이크, 서버의 인사, 로그인, asyncmy의 세션 쿼리(`sql_mode`, `init_command`, autocommit), 프로브의
+`mysql_server_data` 쿼리까지 적용된다. 바깥 기한은 50ms를 더해 asyncmy 자체의 TCP/TLS 기한이 먼저 끝나면 오류 번호
+2003(`Can't connect to MySQL server ...`)을 내게 한다. 그 밖에 인사, 로그인, 쿼리에서 멈추면 `django.db.OperationalError`
+오류 번호 2013과 `Lost connection to MySQL server ...` 문구를 낸다(TCP 연결만 받고 응답하지 않는 서버에는 Django
+연결도 첫 패킷에 같은 클래스와 번호를 내지만, 뒤의 정지에는 Django에 제한이 없다). TLS 핸드셰이크에서
+멈추면 두 번호 중 어느 것이든 나올 수 있다. 값으로 `True`나 `False`를 주면 `ValueError`가 난다.
+`ASYNCOPATION["password"]` 함수의 시간은 세지 않으며 풀의 `timeout`이 제한한다(`OPTIONS["password_creator"]` 호출은
+센다). Django의 `connect_timeout`과 달리 이 제한은 `init_command`와 프로브 쿼리도 덮는다. 제한보다 느린
+`init_command`는 이제 Django가 기다리는 곳에서 실패한다. `setup()` 뒤의 쿼리는 `connect_timeout`이 제한하지 않는다.
+서버 쪽 제한(`max_statement_time`, `max_execution_time`, 락 대기 시간)이나 서버의 모든 응답을 제한하는
+`OPTIONS["read_timeout"]`을 쓴다. 풀이 나중에(커지거나 연결을 바꿀 때) 여는 연결은 풀의 `timeout`이 제한하고,
+`connect_timeout`에서는 asyncmy가 TCP 연결과 TLS 핸드셰이크에 직접 거는 제한만 남는다. `setup()`의 로그인(`setup()` 없이 처음 실행한 쿼리가 여는 로그인도 포함)이 실패하거나
+취소되면 TLS가 맺어진 뒤에도 전송을 바로 끊는다. 풀이 나중에 여는 연결이 실패하거나 취소되면 asyncmy가 이를
+정상적으로 닫으므로, TLS에서는 응답 없는 서버가 종료 대기 시간(30초)까지 연결을 붙들 수 있다.
 
 **TLS:** mysqlclient는 서버가 지원하면 언제나 TLS를 쓰지만, asyncmy는 `OPTIONS`에 `ssl`이 있을 때만 쓴다. 서버가 다른 호스트에
 있으면 두 드라이버가 모두 받는 `"OPTIONS": {"ssl": {"ca": "/path/to/ca.pem"}}`을 설정한다. 그러면 asyncmy가 인증서와 호스트

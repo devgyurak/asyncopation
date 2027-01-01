@@ -106,6 +106,9 @@ class FakeSession:
     def close(self) -> None:
         self.connected = False
 
+    async def connect(self) -> None:
+        self.connected = True
+
     async def ensure_closed(self) -> None:
         self.quit = self.connected
         self.connected = False

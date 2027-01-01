@@ -30,6 +30,8 @@ Update them **in the same commit/PR** as the change - never "docs later", never 
 | `.agents/` rules, skills or sub-agents | `make agents-sync`; the tables in `docs/workflow.md` when one is added, removed or renamed |
 | Code in `examples/api_frameworks`, or the versions of the `examples` group | the code blocks and versions of `docs/guide/api-frameworks.md` and its translations |
 | A setting in `DATABASES`, a known limitation, a difference from Django | `docs/guide/reference.md`, `docs/guide/migration.md`, the topic's page |
+| A page of `docs/guide` (new, renamed, other subject) | `website/texts/site.md` and its translations (`search.<page>`), `MENU` in `website/astro.config.mjs` |
+| The form of the README's introduction, highlights, guide table or benchmarks | `website/scripts/content.mjs`, which makes the landing page from them |
 | `Makefile` targets or day-to-day commands | `AGENTS.md` commands table, `README.md` development section, skills that quote the command |
 | `docker-compose.yml` services/ports, env vars in `harness/settings.py` | `test-db` skill, `AGENTS.md`, `README.md`, `bench/run.py` |
 | `harness/catalog` models or `harness/seed.py` sizes | `EXPECTED_COUNTS`, a new migration (`makemigrations catalog`), strategies in `tests/support/strategies.py` |

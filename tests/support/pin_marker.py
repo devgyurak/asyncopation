@@ -71,7 +71,10 @@ DRIFT_STEPS: tuple[tuple[str, dict[str, Any], dict[str, Any] | None, dict[str, A
             "needs": "check",
             "strategy": {
                 "fail-fast": False,
-                "matrix": {"db": ["postgresql", "mysql", "mariadb"], "python": ["3.12", "3.14"]},
+                "matrix": {
+                    "db": ["postgresql", "mysql", "mariadb"],
+                    "python": ["3.12", "3.14", "3.15"],
+                },
             },
             "env": {"ASYNCOPATION_DB": "${{ matrix.db }}", "HYPOTHESIS_PROFILE": "ci"},
         },

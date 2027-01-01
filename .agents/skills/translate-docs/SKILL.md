@@ -1,6 +1,6 @@
 ---
 name: translate-docs
-description: Keep -XX translations (README and docs/guide in Spanish -ES, Korean -KO and Portuguese -PT; docs/workflow.md and docs/design/plan.md in Korean) in sync with their English sources and stamp the i18n header. Use when guards report L201/L202/L203 or after editing a translated English document.
+description: Keep -XX translations (README, docs/guide and website/texts/site.md in Spanish -ES, Korean -KO and Portuguese -PT; docs/workflow.md and docs/design/plan.md in Korean) in sync with their English sources and stamp the i18n header. Use when guards report L201/L202/L203 or after editing a translated English document.
 ---
 # Translate docs
 

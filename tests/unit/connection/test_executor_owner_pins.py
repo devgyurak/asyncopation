@@ -14,6 +14,7 @@ from tests.support.executors.owner_pins import (
     DRIVERS_CLOSED_MESSAGE,
     abandoned_owner_is_collectable,
     abandoned_task_holding_an_open_pin,
+    abandoned_task_kept_by_the_error_handler,
     child_task_after_a_repair,
     child_task_created_right_after_a_drop,
     closed_entry_written_back_over_a_sibling_s_pin,
@@ -143,6 +144,17 @@ async def test_live_pins_is_empty_after_an_abandoned_task_holding_a_pin_was_coll
     # then
     assert len(abandoned.inside) == 1
     assert (abandoned.settled, abandoned.after, abandoned.in_flight) == (True, {}, 0)
+
+
+async def test_the_connection_of_an_abandoned_task_comes_back_while_an_error_handler_keeps_the_task(
+    execenv,
+):
+    # when
+    abandoned = await abandoned_task_kept_by_the_error_handler(execenv)
+    # then
+    assert abandoned.kept == ["Task was destroyed but it is pending!"]
+    assert abandoned.returned is True
+    assert execenv.default.released == [True]
 
 
 @pytest.mark.parametrize("owner_kind", ["other_context", "dead"])

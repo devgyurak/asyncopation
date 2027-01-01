@@ -1,0 +1,52 @@
+---
+// There is one page for a wrong address in any language, so it offers the start page of each.
+const pages = [
+  ['/', 'en', 'Start page'],
+  ['/es/', 'es', 'Página de inicio'],
+  ['/ko/', 'ko', '첫 페이지'],
+  ['/pt/', 'pt-BR', 'Página inicial'],
+] as const;
+---
+
+<div class="missing not-content">
+  <h1 id="_top" data-page-title>There is no page at this address</h1>
+  <p>The link may be old, or the address has a typing error. <span data-search>The search above looks through the whole guide.</span></p>
+  <ul>
+    {pages.map(([href, lang, text]) => <li><a {href} {lang}>{text}</a></li>)}
+  </ul>
+</div>
+
+<style>
+  .missing {
+    padding-block: clamp(2rem, 8vw, 6rem);
+    font-size: 1.0625rem;
+  }
+
+  h1 {
+    max-width: 14ch;
+    color: var(--sl-color-white);
+    font-size: clamp(2.25rem, 6vw, 4rem);
+    font-weight: 600;
+    line-height: 1.05;
+    letter-spacing: -0.035em;
+    text-wrap: balance;
+  }
+
+  p {
+    max-width: 34rem;
+    margin-block: 1.5rem;
+  }
+
+  ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1.75rem;
+    padding: 0;
+    list-style: none;
+  }
+
+  a {
+    color: var(--sl-color-text-accent);
+    text-underline-offset: 0.2em;
+  }
+</style>

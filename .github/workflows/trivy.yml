@@ -1,6 +1,6 @@
 name: Trivy
 
-# Known vulnerabilities in uv.lock, mistakes in the Dockerfiles and committed secrets. The weekly run finds
+# Known vulnerabilities in uv.lock and website/package-lock.json, mistakes in the Dockerfiles and committed secrets. The weekly run finds
 # what was published after the last change. Trivy runs from the image that the Makefile pins by digest, not
 # from a third-party action: the tags of aquasecurity/trivy-action were taken over in March 2026
 # (GHSA-69fq-xp46-6x23).

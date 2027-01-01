@@ -223,15 +223,19 @@ async def server_scalar(sql: str) -> Any:
 
 @contextmanager
 def tracked_pool_threads() -> Generator[list[int]]:
-    """Server thread ids of every connection asyncmy's pool opens while active.
+    """Server thread ids of every connection the pool opens while active.
 
     Counting by id keeps leak checks per run: other connections on the shared server (other
-    tests, other checkouts) are never part of the count.
+    tests, other checkouts) are never part of the count. The driver's probe and the admin
+    connections are not counted.
     """
     import asyncmy.pool
 
+    from asyncopation.drivers.mysql import driver as driver_module
+
     pool_module: Any = asyncmy.pool
     real = pool_module.connect
+    real_member = driver_module._connect_pool_member
     seen: list[int] = []
 
     async def recording(**kwargs: Any) -> Any:
@@ -239,7 +243,15 @@ def tracked_pool_threads() -> Generator[list[int]]:
         seen.append(conn.thread_id())
         return conn
 
-    with mock.patch.object(pool_module, "connect", recording):
+    async def record_member(*args: Any, **kwargs: Any) -> Any:
+        conn = await real_member(*args, **kwargs)
+        seen.append(conn.thread_id())
+        return conn
+
+    with (
+        mock.patch.object(pool_module, "connect", recording),
+        mock.patch.object(driver_module, "_connect_pool_member", record_member),
+    ):
         yield seen
 
 
@@ -395,18 +407,18 @@ async def timed(coro: Any, *, limit: float = 8.0) -> Timed[Any]:
 
 @contextmanager
 def tracked_direct_connections() -> Generator[list[Any]]:
-    """Every connection made through `asyncmy.connect` (the driver's probe) while active."""
-    import asyncmy
+    """Every connection the driver opens directly in open() (probe and warm-up)."""
+    from asyncopation.drivers.mysql import driver as driver_module
 
-    real = asyncmy.connect
+    real = driver_module._connect_raw
     seen: list[Any] = []
 
-    async def recording(**kwargs: Any) -> Any:
-        conn = await real(**kwargs)
+    async def recording(*args: Any, **kwargs: Any) -> Any:
+        conn = await real(*args, **kwargs)
         seen.append(conn)
         return conn
 
-    with mock.patch.object(asyncmy, "connect", recording):
+    with mock.patch.object(driver_module, "_connect_raw", recording):
         yield seen
 
 

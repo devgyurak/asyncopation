@@ -46,12 +46,22 @@ async def open_driver(
 
 async def _open(driver: Any, size: int = 1, idle: int = 1) -> None:
     pool: Any = asyncmy.pool.Pool(0, size, pool_recycle=-1)
-    pool._free.extend(FakeSession(i) for i in range(idle))
+    made = 0
+
+    def connection(**kwargs: Any) -> FakeSession:
+        nonlocal made
+        session = FakeSession(made)
+        made += 1
+        return session
+
     with (
         mock.patch("asyncmy.create_pool", mock.AsyncMock(return_value=pool)),
+        mock.patch("asyncmy.connection.Connection", connection),
         mock.patch.object(driver, "_probe", mock.AsyncMock(return_value=server_data(MYSQL_8_4))),
     ):
         await driver.open()
+    while len(pool._free) < idle:
+        pool._free.append(FakeSession(len(pool._free)))
 
 
 @asynccontextmanager

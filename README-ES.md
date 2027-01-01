@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=55785205d4e8 -->
+<!-- i18n: source=README.md source-sha256=17e50d36a17a -->
 <div align="center">
 
 <p>
@@ -10,7 +10,7 @@
 
 **Ejecución verdaderamente asíncrona para el ORM de Django**
 
-[Inicio rápido](#inicio-rápido) · [Guía](#guía) · [Migrar desde el ORM asíncrono de Django](docs/guide/migration-ES.md) · [Referencia de la API](docs/guide/reference-ES.md) · [English](README.md) · [Coreano](README-KO.md) · [Portugués](README-PT.md)
+[Sitio web](https://asyncopation.devgyurak.com/es/) · [Inicio rápido](#inicio-rápido) · [Guía](#guía) · [Migrar desde el ORM asíncrono de Django](docs/guide/migration-ES.md) · [Referencia de la API](docs/guide/reference-ES.md) · [English](README.md) · [Coreano](README-KO.md) · [Portugués](README-PT.md)
 
 [![CI](https://github.com/devgyurak/asyncopation/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/devgyurak/asyncopation/actions/workflows/ci.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-4A515B)](pyproject.toml)
@@ -135,6 +135,8 @@ a tus espaldas: `book.author` necesita `select_related("author")` o `await book.
 
 ## Guía
 
+La guía también está en **[asyncopation.devgyurak.com](https://asyncopation.devgyurak.com/es/)**, con buscador.
+
 | Página | |
 |---|---|
 | [Puesta en marcha](docs/guide/setup-ES.md) | instalación, ASGI, pools de conexiones |
@@ -202,6 +204,7 @@ make test-e2e               # inicia uvicorn con el sitio del harness y los ejem
 make bench-micro            # micro-benchmarks dentro del proceso
 make bench                  # prueba de carga con k6: WSGI vs. ASGI con Django asíncrono vs. Asyncopation
 make bench-external-wait    # conexiones mientras las solicitudes esperan a otro servicio (PostgreSQL)
+make website                # el sitio web a partir de la guía, con sus enlaces comprobados (necesita node)
 make help                   # todo lo demás
 ```
 
@@ -214,12 +217,12 @@ mysqlclient es para las pruebas diferenciales de MySQL. Si lo tienes instalado, 
 suite que detecta desviaciones del wrapper de MySQL y las comprobaciones de que "no se carga `MySQLdb`" solo tienen sentido ahí (CI las
 ejecuta en los jobs de integración y de Django main).
 
-`harness/settings.py` lee `ASYNCOPATION_DB`, `ASYNCOPATION_DB_HOST`, `ASYNCOPATION_DB_NAME`,
+`harness/settings.py` lee `ASYNCOPATION_DB`, `ASYNCOPATION_DB_HOST`, `ASYNCOPATION_DB_NAME`, `ASYNCOPATION_TEST_DB_NAME`,
 `ASYNCOPATION_DB_USER`, `ASYNCOPATION_CONN_MAX_AGE`, `ASYNCOPATION_DB_POOL` y `ASYNCOPATION_LOG_LEVEL`. En MySQL/MariaDB,
 el servidor de las pruebas e2e de lifespan y el driver de las pruebas de `kill_on_cancel` se conectan con un usuario propio, creado mediante la cuenta root
 del contenedor (`ASYNCOPATION_DB_ROOT_PASSWORD`, por defecto `asyncopation`; consulta la skill `test-db`).
 
-Herramientas: uv, pytest (+ pytest-asyncio, pytest-django, pytest-timeout, Hypothesis), ruff (formato + lint),
+Herramientas: uv, pytest (+ pytest-asyncio, pytest-django, pytest-timeout, pytest-xdist, Hypothesis), ruff (formato + lint),
 ty (tipos), import-linter (capas), los guards del proyecto en `tools/guards`, k6 (carga).
 
 </details>

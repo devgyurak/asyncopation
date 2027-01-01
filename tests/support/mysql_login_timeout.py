@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
+import socket
 import sys
 import time
 from collections.abc import AsyncGenerator, Mapping
@@ -276,8 +277,107 @@ async def stall_server(
             await asyncio.wait_for(server.wait_closed(), 2.0)
 
 
+@dataclass
+class TlsStallServer:
+    """A server that completes TLS + auth, reads the first query and then stops reading."""
+
+    port: int
+    ca: str
+    reached: asyncio.Event
+    release: asyncio.Event
+    _peer_socket: Any = None
+    active: int = 0
+    accepted: int = 0
+
+    def peer_closed(self) -> bool:
+        sock = self._peer_socket
+        if sock is None:
+            return False
+        try:
+            data = sock.recv(1, socket.MSG_PEEK)
+        except (BlockingIOError, InterruptedError):
+            return False
+        except OSError:
+            return True
+        return data == b""
+
+    async def wait_reached(self, *, within: float = 2.0) -> bool:
+        async def reached() -> bool:
+            return self.reached.is_set()
+
+        with suppress(TimeoutError):
+            await wait_until(reached, within=within)
+        return self.reached.is_set()
+
+    async def wait_peer_closed(self, *, within: float = 1.5) -> bool:
+        async def closed() -> bool:
+            return self.peer_closed()
+
+        with suppress(TimeoutError):
+            await wait_until(closed, within=within)
+        return self.peer_closed()
+
+
+async def _serve_tls_stall(listener: socket.socket, context: Any, state: TlsStallServer) -> None:
+    from tests.support.mysql_cleartext_server import _OK, _greet, _read
+
+    loop = asyncio.get_running_loop()
+    try:
+        sock, _ = await loop.sock_accept(listener)
+    except (OSError, asyncio.CancelledError):
+        return
+    writer: asyncio.StreamWriter | None = None
+    peek = sock.dup()
+    peek.setblocking(False)
+    state._peer_socket = peek
+    state.active += 1
+    state.accepted += 1
+    with sock:
+        try:
+            with suppress(asyncio.IncompleteReadError, ConnectionError, OSError):
+                sequence, _reader, writer = await _greet(sock, context)
+                writer.write(len(_OK).to_bytes(3, "little") + bytes([sequence + 1]) + _OK)
+                await writer.drain()
+                await _read(_reader)
+                state.reached.set()
+                writer.transport.pause_reading()
+                await state.release.wait()
+        finally:
+            state.active -= 1
+            if writer is not None:
+                transport = writer.transport
+                abort = getattr(transport, "abort", None)
+                if abort is not None:
+                    abort()
+                else:
+                    writer.close()
+                with suppress(BaseException):
+                    await writer.wait_closed()
+            with suppress(OSError):
+                peek.close()
+
+
+@asynccontextmanager
+async def tls_stall_server(folder: Any) -> AsyncGenerator[TlsStallServer]:
+    from tests.support.mysql_cleartext_server import _certificates
+
+    ca, context = _certificates(folder)
+    listener = socket.create_server((HOST, 0))
+    listener.setblocking(False)
+    state = TlsStallServer(listener.getsockname()[1], ca, asyncio.Event(), asyncio.Event())
+    serving = asyncio.create_task(_serve_tls_stall(listener, context, state))
+    try:
+        yield state
+    finally:
+        state.release.set()
+        serving.cancel()
+        with suppress(asyncio.CancelledError):
+            await serving
+        listener.close()
+
+
 def driver_for(
-    server: StallServer,
+    server: StallServer | TlsStallServer,
     *,
     options: dict[str, Any] | None = None,
     pool: dict[str, Any] | None = None,
@@ -314,6 +414,17 @@ class OpenFailure:
     open_connections: int
     accepted: int
     disconnect: bool
+    driver_open: bool
+
+
+async def open_error(driver: MySQLDriver) -> tuple[BaseException | None, float]:
+    started = time.monotonic()
+    error: BaseException | None = None
+    try:
+        await driver.open()
+    except BaseException as exc:
+        error = exc
+    return error, time.monotonic() - started
 
 
 async def open_failing(driver: MySQLDriver, server: StallServer) -> OpenFailure:
@@ -332,7 +443,9 @@ async def open_failing(driver: MySQLDriver, server: StallServer) -> OpenFailure:
     disconnect = False if error is None else driver.is_disconnect(error)
     if error is None:
         await driver.close()
-    return OpenFailure(error, elapsed, stats, active, server.accepted, disconnect)
+    return OpenFailure(
+        error, elapsed, stats, active, server.accepted, disconnect, driver._pool is not None
+    )
 
 
 @dataclass(frozen=True)
@@ -592,6 +705,8 @@ class BorrowOutcome:
     calls: int
     finished_calls: int
     active: int
+    pool_uses_original_password_function: bool
+    borrow_connection_uses_original_password_function: bool
 
 
 async def open_then_borrow_with_slow_password(server: StallServer) -> BorrowOutcome:
@@ -604,21 +719,36 @@ async def open_then_borrow_with_slow_password(server: StallServer) -> BorrowOutc
     )
     open_error: BaseException | None = None
     borrow_error: BaseException | None = None
+    pool_uses_original = False
+    borrow_uses_original = False
     try:
         await driver.open()
     except BaseException as exc:
         open_error = exc
-    if open_error is None:
+    pool = driver._pool
+    if open_error is None and pool is not None:
+        pool_uses_original = pool._conn_kwargs.get("password_creator") is driver._password
         try:
             async with driver.connection():
                 pass
         except BaseException as exc:
             borrow_error = exc
+        if borrow_error is None:
+            borrow_uses_original = all(
+                getattr(connection, "_password_creator", None) is driver._password
+                for connection in pool._free
+            )
     await driver.close()
     with suppress(TimeoutError):
         await server.wait_no_connections(within=2.0)
     return BorrowOutcome(
-        open_error, borrow_error, password.calls, password.finished_calls, server.active
+        open_error,
+        borrow_error,
+        password.calls,
+        password.finished_calls,
+        server.active,
+        pool_uses_original,
+        borrow_uses_original,
     )
 
 
@@ -894,6 +1024,8 @@ class FillBorrowOutcome:
     calls: int
     finished_calls: int
     active: int
+    pool_uses_original_password_function: bool
+    adapters_cleared: bool
 
 
 async def open_fill_and_borrow_with_slow_password(server: StallServer) -> FillBorrowOutcome:
@@ -906,11 +1038,21 @@ async def open_fill_and_borrow_with_slow_password(server: StallServer) -> FillBo
     )
     open_error: BaseException | None = None
     borrow_error: BaseException | None = None
+    pool_uses_original = False
+    adapters_cleared = False
     try:
         await driver.open()
     except BaseException as exc:
         open_error = exc
     if open_error is None:
+        pool = driver._pool
+        creator = None if pool is None else pool._conn_kwargs.get("password_creator")
+        pool_uses_original = creator is driver._password
+        free = [] if pool is None else list(pool._free)
+        adapters_cleared = all(
+            getattr(getattr(connection, "_password_creator", None), "_deadline", None) is None
+            for connection in free
+        )
         try:
             async with driver.connection(), driver.connection():
                 pass
@@ -920,7 +1062,13 @@ async def open_fill_and_borrow_with_slow_password(server: StallServer) -> FillBo
     with suppress(TimeoutError):
         await server.wait_no_connections(within=2.0)
     return FillBorrowOutcome(
-        open_error, borrow_error, password.calls, password.finished_calls, server.active
+        open_error,
+        borrow_error,
+        password.calls,
+        password.finished_calls,
+        server.active,
+        pool_uses_original,
+        adapters_cleared,
     )
 
 

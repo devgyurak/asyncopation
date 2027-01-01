@@ -72,12 +72,14 @@ async def test_connections_appended_to_the_free_list_count_toward_pool_size(djan
     assert facts.minsize == 2
 
 
-async def test_open_closes_its_probe_connection_before_it_returns(django_db_setup):
+async def test_open_closes_its_probe_and_keeps_the_directly_opened_pool_connection(
+    django_db_setup,
+):
     # when
     made, closed = await probe_connection_state_after_open()
     # then
-    assert made == 1
-    assert closed == [True]
+    assert made == 2
+    assert closed == [True, False]
 
 
 async def test_a_bytes_statement_is_sent_without_being_encoded_again(django_db_setup):

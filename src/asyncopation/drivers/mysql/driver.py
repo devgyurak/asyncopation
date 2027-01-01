@@ -7,7 +7,7 @@ import logging
 from typing import Any, NoReturn
 
 import asyncmy
-import asyncmy.pool
+import asyncmy.connection
 from django.db import OperationalError
 
 from asyncopation._django.mysql import MYSQL_SERVER_DATA_SQL
@@ -100,14 +100,69 @@ class _LoginPassword:
 
     def __init__(self, password: passwords.PasswordFunction, deadline: _LoginDeadline) -> None:
         self._password = password
-        self._deadline = deadline
+        self._deadline: _LoginDeadline | None = deadline
 
     async def __call__(self) -> str:
-        remaining = self._deadline.pause()
+        deadline = self._deadline
+        if deadline is None:
+            return await self._password()
+        remaining = deadline.pause()
         try:
             return await self._password()
         finally:
-            self._deadline.resume(remaining)
+            deadline.resume(remaining)
+            self._deadline = None
+
+
+def _abort_connection(raw: Any, close: Any = None) -> None:
+    """Close a connection at once: abort its transport instead of a TLS close_notify wait."""
+    transport = getattr(raw, "_transport", None)
+    abort = getattr(transport, "abort", None)
+    if abort is not None:
+        abort()
+    closer = raw.close if close is None else close
+    closer()
+
+
+async def _connect_raw(
+    config: MySQLConfig,
+    password: _LoginPassword | None,
+    *,
+    pooled: bool,
+    sql_auto_is_null: bool = False,
+) -> Any:
+    """Open one asyncmy connection; a failed or cancelled login aborts its transport.
+
+    A graceful ``Connection.close()`` of an established TLS connection sends close_notify and can
+    wait 30 s for a silent server; the driver closes failed logins and a failed warm-up at once.
+    """
+    if pooled:
+        raw = asyncmy.connection.Connection(
+            **_with_password(config.pooled_kwargs(sql_auto_is_null=sql_auto_is_null), password)
+        )
+    else:
+        raw = asyncmy.connection.Connection(**_with_password(config.conn_kwargs, password))
+    original_close = raw.close
+
+    def aborting_close() -> None:
+        _abort_connection(raw, original_close)
+
+    raw.close = aborting_close
+    try:
+        await raw.connect()
+    except BaseException:
+        _abort_connection(raw, original_close)
+        raise
+    finally:
+        raw.close = original_close
+    return raw
+
+
+async def _connect_pool_member(
+    config: MySQLConfig, password: _LoginPassword | None, *, sql_auto_is_null: bool
+) -> Any:
+    """One direct connection of the ``min_size`` warm-up (tests spy on this hook)."""
+    return await _connect_raw(config, password, pooled=True, sql_auto_is_null=sql_auto_is_null)
 
 
 class MySQLDriver:
@@ -323,18 +378,23 @@ class MySQLDriver:
         limited_password = None if password is None else _LoginPassword(password, deadline)
         try:
             async with deadline:
-                raw = await asyncmy.connect(**_with_password(config.conn_kwargs, limited_password))
+                raw = await _connect_raw(config, limited_password, pooled=False)
                 try:
                     async with raw.cursor() as cursor:
                         await cursor.execute(MYSQL_SERVER_DATA_SQL)
                         row = await cursor.fetchone()
-                finally:
                     await raw.ensure_closed()
                     raw = None
+                except BaseException:
+                    if raw is not None:
+                        _abort_connection(raw)
+                        raw = None
+                    raise
             data = MySQLServerData.from_row(row)
         except Exception as exc:
             if raw is not None:
-                raw.close()
+                _abort_connection(raw)
+                raw = None
             if isinstance(exc, TimeoutError) and deadline.expired():
                 raise_login_timeout(exc, config.connect_timeout, config.alias)
             clear_library_frames(exc, "asyncmy")
@@ -343,7 +403,8 @@ class MySQLDriver:
                 raise_translated(exc)
         except BaseException as exc:
             if raw is not None:
-                raw.close()
+                _abort_connection(raw)
+                raw = None
             clear_library_frames(exc, "asyncmy")
             raise
         if original is not None:
@@ -493,29 +554,30 @@ async def _fill_pool(
     if not min_size:
         return
     pool._minsize = min_size
-    pool_module: Any = asyncmy.pool  # tests patch its connect; the stubs do not declare it
     for _ in range(min_size):
         deadline = _LoginDeadline(config.connect_timeout)
         limited = None if password is None else _LoginPassword(password, deadline)
         raw: Any = None
         try:
             async with deadline:
-                raw = await pool_module.connect(
-                    **_with_password(
-                        config.pooled_kwargs(sql_auto_is_null=sql_auto_is_null), limited
-                    )
+                raw = await _connect_pool_member(
+                    config,
+                    limited,
+                    sql_auto_is_null=sql_auto_is_null,
                 )
                 pool._free.append(raw)
                 raw = None
         except TimeoutError as exc:
             if raw is not None:
-                raw.close()
+                _abort_connection(raw)
+                raw = None
             if deadline.expired():
                 raise_login_timeout(exc, config.connect_timeout, config.alias)
             raise
         except BaseException:
             if raw is not None:
-                raw.close()
+                _abort_connection(raw)
+                raw = None
             raise
 
 
@@ -528,6 +590,7 @@ async def _close_pool(pool: Any) -> None:
     closed abruptly without waiting for a TLS close_notify.
     """
     pool.close()
+    _abort_pool_connections(pool)
     closing = asyncio.ensure_future(pool.wait_closed())
     cancelled: list[asyncio.CancelledError] = []
     loop = asyncio.get_running_loop()
@@ -555,14 +618,25 @@ async def _close_pool(pool: Any) -> None:
             break
     if not closing.cancelled():
         closing.exception()  # consume it; the open's own failure is what gets raised
+    _abort_pool_connections(pool)
     for name in ("_free", "_used"):
         connections = getattr(pool, name, None)
         if connections is None:
             continue
         while connections:
-            connections.pop().close()
+            _abort_connection(connections.pop())
     if cancelled:
         raise cancelled[-1]
+
+
+def _abort_pool_connections(pool: Any) -> None:
+    """Abort every connection the pool still holds; a TLS close_notify wait is skipped."""
+    for name in ("_free", "_used"):
+        connections = getattr(pool, name, None)
+        if connections is None:
+            continue
+        for connection in list(connections):
+            _abort_connection(connection)
 
 
 async def _drop(pool: Any, raw: Any) -> None:

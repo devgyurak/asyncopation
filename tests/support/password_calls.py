@@ -381,11 +381,17 @@ async def report_of_a_refused_mysql_login(where: str) -> str:
     )
     if where == "first-connection":
 
-        async def connect(**kwargs: Any) -> Any:
-            del kwargs
-            return await _log_in(_access_denied)
+        class RefusingConnection:
+            def __init__(self, **kwargs: Any) -> None:
+                del kwargs
 
-        with mock.patch.object(driver_module.asyncmy, "connect", connect):
+            async def connect(self) -> None:
+                await _log_in(_access_denied)
+
+            def close(self) -> None:
+                return None
+
+        with mock.patch.object(driver_module.asyncmy.connection, "Connection", RefusingConnection):
             return await _report_of(driver.open)
     use_pool(
         driver,

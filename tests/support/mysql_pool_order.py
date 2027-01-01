@@ -48,7 +48,7 @@ async def _open(driver: Any, size: int = 1, idle: int = 1) -> None:
     pool: Any = asyncmy.pool.Pool(0, size, pool_recycle=-1)
     made = 0
 
-    async def connect(**kwargs: Any) -> FakeSession:
+    def connection(**kwargs: Any) -> FakeSession:
         nonlocal made
         session = FakeSession(made)
         made += 1
@@ -56,7 +56,7 @@ async def _open(driver: Any, size: int = 1, idle: int = 1) -> None:
 
     with (
         mock.patch("asyncmy.create_pool", mock.AsyncMock(return_value=pool)),
-        mock.patch.object(asyncmy.pool, "connect", connect),
+        mock.patch("asyncmy.connection.Connection", connection),
         mock.patch.object(driver, "_probe", mock.AsyncMock(return_value=server_data(MYSQL_8_4))),
     ):
         await driver.open()

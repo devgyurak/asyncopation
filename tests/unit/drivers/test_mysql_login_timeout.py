@@ -16,6 +16,7 @@ from tests.support.mysql_login_timeout import (
     driver_for,
     fail_then_retry,
     first_query_error,
+    open_error,
     open_failing,
     open_fill_and_borrow_with_slow_password,
     open_normally,
@@ -28,6 +29,7 @@ from tests.support.mysql_login_timeout import (
     setup_fails_then_retries,
     stall_server,
     tls_options,
+    tls_stall_server,
 )
 
 TIMEOUT = 0.15
@@ -54,7 +56,15 @@ def test_the_login_limit_comes_from_connect_timeout(option, expected):
 @pytest.mark.timeout(5)
 @pytest.mark.parametrize(
     ("option", "expected"),
-    [pytest.param(0, ValueError, id="zero"), pytest.param("five", TypeError, id="text")],
+    [
+        pytest.param(0, ValueError, id="zero"),
+        pytest.param(False, ValueError, id="false"),
+        pytest.param(float("inf"), ValueError, id="inf"),
+        pytest.param(float("nan"), ValueError, id="nan"),
+        pytest.param(10**12, ValueError, id="too-large"),
+        pytest.param("10", TypeError, id="numeric-text"),
+        pytest.param("five", TypeError, id="text"),
+    ],
 )
 async def test_an_invalid_connect_timeout_still_raises_asyncmys_error(option, expected):
     # given
@@ -85,10 +95,13 @@ async def test_a_stalled_open_raises_operational_error_2013_within_the_limit(sta
         failure = await open_failing(driver, server)
     # then
     assert type(failure.error) is OperationalError
-    assert failure.error.args[0] == 2013
-    assert failure.error.args[1].startswith("Lost connection to MySQL server")
-    assert TIMEOUT * 0.5 < failure.elapsed < 1.5
-    assert failure.stats.idle == 0
+    assert failure.error.args == (
+        2013,
+        "Lost connection to MySQL server during login for 'default' "
+        "(connect_timeout of 0.15 seconds expired)",
+    )
+    assert TIMEOUT * 0.5 < failure.elapsed < 1.0
+    assert failure.driver_open is False
     assert failure.open_connections == 0
     assert failure.disconnect is True
 
@@ -103,9 +116,25 @@ async def test_a_stalled_tls_handshake_raises_operational_error_within_the_limit
     # then: either asyncmy's own TLS deadline (2003) or the outer one (2013) ends it within the limit
     assert type(failure.error) is OperationalError
     assert failure.error.args[0] in (2003, 2013)
-    assert TIMEOUT * 0.5 < failure.elapsed < 1.5
-    assert failure.stats.idle == 0
+    assert TIMEOUT * 0.5 < failure.elapsed < 1.0
+    assert failure.driver_open is False
     assert failure.open_connections == 0
+
+
+@pytest.mark.timeout(5)
+async def test_a_tls_login_stalled_at_the_first_query_closes_the_socket_immediately(tmp_path):
+    # given: TLS and auth complete; the server reads the first query and stops reading
+    async with tls_stall_server(tmp_path) as server:
+        driver = driver_for(server, options={"connect_timeout": 0.5, "ssl": {"ca": server.ca}})
+        # when
+        error, _elapsed = await open_error(driver)
+        reached = await server.wait_reached(within=1.0)
+        closed = await server.wait_peer_closed(within=1.0)
+    # then: the timeout aborts the TLS transport instead of waiting 30 s for close_notify
+    assert type(error) is OperationalError
+    assert error.args[0] == 2013
+    assert reached is True
+    assert closed is True
 
 
 @pytest.mark.timeout(5)
@@ -151,7 +180,7 @@ async def test_a_stalled_second_min_size_connection_times_out_and_closes_the_fir
     assert type(failure.error) is OperationalError
     assert failure.error.args[0] == 2013
     assert failure.accepted == 3
-    assert failure.stats.idle == 0
+    assert failure.driver_open is False
     assert failure.open_connections == 0
 
 
@@ -245,8 +274,8 @@ async def test_each_min_size_connection_gets_its_own_fresh_login_deadline():
 
 @pytest.mark.timeout(10)
 async def test_a_login_slower_than_max_idle_still_opens_one_connection_per_deadline():
-    # given: the login takes 1.05 s, longer than max_idle=1; fill_free_pool would recycle
-    # the first member and open two more under one deadline
+    # given: the login takes 1.05 s, longer than max_idle=1; the former incremental
+    # fill_free_pool recycled the first free member and opened two under one deadline
     async with stall_server(query_delay=1.05) as server:
         driver = driver_for(
             server,
@@ -303,7 +332,7 @@ async def test_the_login_limit_does_not_count_the_password_functions_time():
     assert outcome.calls == 1
     assert outcome.finished_calls == 1
     assert outcome.elapsed >= 0.35
-    assert outcome.elapsed < 2.0
+    assert outcome.elapsed < 1.3
     assert outcome.active == 0
 
 
@@ -321,7 +350,7 @@ async def test_a_slow_password_function_opens_a_normal_server_within_the_pool_ti
     assert outcome.calls == 1
     assert outcome.finished_calls == 1
     assert outcome.elapsed >= 0.35
-    assert outcome.elapsed < 2.0
+    assert outcome.elapsed < 1.3
     assert outcome.active == 0
 
 
@@ -337,6 +366,8 @@ async def test_a_slow_password_during_min_size_fill_is_excluded_from_each_login(
     assert outcome.calls == 3
     assert outcome.finished_calls == 3
     assert outcome.active == 0
+    assert outcome.pool_uses_original_password_function is True
+    assert outcome.adapters_cleared is True
 
 
 @pytest.mark.timeout(5)
@@ -350,7 +381,7 @@ async def test_a_slow_options_password_creator_is_counted_in_the_login_limit():
     assert outcome.error.args[0] == 2013
     assert outcome.calls == 1
     assert outcome.finished_calls == 0
-    assert outcome.elapsed < 1.5
+    assert outcome.elapsed < 1.0
     assert outcome.accepted == 0
     assert outcome.active == 0
 
@@ -367,6 +398,8 @@ async def test_a_borrow_after_open_does_not_inherit_the_login_deadline():
     assert outcome.calls == 2
     assert outcome.finished_calls == 2
     assert outcome.active == 0
+    assert outcome.pool_uses_original_password_function is True
+    assert outcome.borrow_connection_uses_original_password_function is True
 
 
 @pytest.mark.timeout(10)
@@ -441,8 +474,8 @@ async def test_a_silent_server_times_out_with_the_same_error_class_and_number_as
     assert outcome.sync_error.args[0] == 2013
     assert outcome.async_error.args[1].startswith("Lost connection to MySQL server")
     assert outcome.sync_error.args[1].startswith("Lost connection to MySQL server")
-    assert outcome.async_elapsed < 2.5
-    assert outcome.sync_elapsed < 2.5
+    assert outcome.async_elapsed < 1.8
+    assert outcome.sync_elapsed < 1.8
 
 
 @pytest.mark.timeout(10)
@@ -454,6 +487,6 @@ async def test_a_slow_init_command_now_fails_for_the_driver_where_django_still_s
     # then
     assert type(outcome.async_error) is OperationalError
     assert outcome.async_error.args[0] == 2013
-    assert outcome.async_elapsed < 2.0
+    assert outcome.async_elapsed < 1.8
     assert outcome.sync_error is None
     assert outcome.sync_elapsed >= 1.2

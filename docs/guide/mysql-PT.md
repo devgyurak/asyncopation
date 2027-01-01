@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/mysql.md source-sha256=38389bcb4133 -->
+<!-- i18n: source=docs/guide/mysql.md source-sha256=9ab3bcb7ff4c -->
 # MySQL e MariaDB
 
 > **Decida primeiro sobre `kill_on_cancel`.** Ele vem desativado por padrão. Quando um cliente se desconecta enquanto sua requisição espera por um bloqueio, a
@@ -40,14 +40,17 @@ são decodificados como com o mysqlclient (`TIME` como `datetime.time`, datas ze
 **Tempos limite de login.** `OPTIONS["connect_timeout"]` (segundos, 10 por padrão) limita cada conexão que `setup()` abre — a
 primeira conexão de sondagem e cada uma das `min_size`, uma de cada vez — e a abertura disparada pela primeira consulta de um
 processo sem `setup()`. Cobre a conexão TCP e o handshake TLS, a saudação do servidor, o login, as consultas de sessão do
-asyncmy (`sql_mode`, `init_command`, autocommit) e a consulta `mysql_server_data` da sondagem. Quando expira, o login lança
-`django.db.OperationalError`: número 2013 com uma mensagem `Lost connection to MySQL server ...` para saudação, login ou
-consulta parados, como a conexão do Django faz para um servidor que aceita e nunca responde, e número 2003
-(`Can't connect to MySQL server ...`) quando o próprio prazo TCP ou TLS do asyncmy vence primeiro. O tempo de uma função `ASYNCOPATION["password"]` não conta; o `timeout` do
+asyncmy (`sql_mode`, `init_command`, autocommit) e a consulta `mysql_server_data` da sondagem. O prazo externo adiciona 50 ms para que o próprio prazo TCP/TLS do asyncmy possa vencer primeiro, lançando
+`django.db.OperationalError` número 2003 (`Can't connect to MySQL server ...`); caso contrário, saudação, login ou
+consulta parados lançam `django.db.OperationalError` número 2013 com uma mensagem `Lost connection to MySQL
+server ...` (num servidor que aceita TCP e nunca responde, a conexão do Django lança a mesma classe e número para o
+pacote inicial; o Django não tem limite para paradas posteriores). O tempo de uma função `ASYNCOPATION["password"]` não conta; o `timeout` do
 pool o limita (uma chamada de `OPTIONS["password_creator"]` conta). Diferentemente do `connect_timeout` do Django, o limite
 também cobre `init_command` e a consulta da sondagem: um `init_command` mais lento que ele agora falha onde o Django espera.
 As consultas depois de `setup()` não são limitadas por `connect_timeout`; use limites do servidor (`max_statement_time`,
 `max_execution_time`, tempos de espera de bloqueio) ou `OPTIONS["read_timeout"]`, que limita cada resposta do servidor.
+As conexões que um pool abre depois (quando cresce ou substitui uma) são limitadas pelo `timeout` do pool, não por
+`connect_timeout`. Um login que falha ou é cancelado aborta o transporte na hora, também depois de estabelecido o TLS.
 
 **TLS:** o asyncmy só usa TLS se `OPTIONS` tiver `ssl`; o mysqlclient o usa sempre que o servidor o oferece. Entre hosts diferentes, defina
 `"OPTIONS": {"ssl": {"ca": "/path/to/ca.pem"}}`, que os dois drivers aceitam. O asyncmy então verifica o certificado e o nome do

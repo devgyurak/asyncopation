@@ -40,15 +40,18 @@ decode as they do with mysqlclient (`TIME` as `datetime.time`, zero dates as `No
 opens - the first probe connection and each of the `min_size` connections, one at a time - and the open that the
 first query of a process without `setup()` triggers. It covers the TCP connection and TLS handshake, the server's
 greeting, the login, asyncmy's session queries (`sql_mode`, `init_command`, autocommit) and the probe's
-`mysql_server_data` query. When it expires the login raises `django.db.OperationalError`: number 2013 with a
-`Lost connection to MySQL server ...` message for a stalled greeting, login or query, as Django's connection does
-for a server that accepts and never answers, and number 2003 (`Can't connect to MySQL server ...`) when asyncmy's
-own TCP or TLS deadline fires first. The time of an `ASYNCOPATION["password"]` function is not counted; the pool's
+`mysql_server_data` query. The outer deadline adds 50 ms so asyncmy's own TCP/TLS timeout can fire first, raising
+`django.db.OperationalError` number 2003 (`Can't connect to MySQL server ...`); otherwise a stalled greeting, login
+or query raises `django.db.OperationalError` number 2013 with a `Lost connection to MySQL server ...` message (on
+a server that accepts TCP and never answers, Django's connection raises the same class and number for the initial
+packet; Django has no limit for later stalls). The time of an `ASYNCOPATION["password"]` function is not counted; the pool's
 `timeout` limits it (an `OPTIONS["password_creator"]` call is counted). Unlike Django's `connect_timeout`, the
 limit also covers `init_command` and the probe query: a slow `init_command` longer than it now fails where Django
 waits for it. Queries after `setup()` are not limited by `connect_timeout`; use server-side limits
 (`max_statement_time`, `max_execution_time`, lock timeouts) or `OPTIONS["read_timeout"]`, which limits every answer
-of the server.
+of the server. Connections that a pool opens later (when it grows or replaces one) are limited by the pool's
+`timeout`, not by `connect_timeout`. A login that fails or is cancelled aborts its transport at once, also after
+TLS is established.
 
 **TLS:** asyncmy uses TLS only if `OPTIONS` has `ssl`; mysqlclient uses it whenever the server offers it. Between hosts, set
 `"OPTIONS": {"ssl": {"ca": "/path/to/ca.pem"}}`, which both drivers accept. asyncmy then verifies the certificate and the host

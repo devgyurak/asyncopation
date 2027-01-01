@@ -50,8 +50,8 @@ limit also covers `init_command` and the probe query: a slow `init_command` long
 waits for it. Queries after `setup()` are not limited by `connect_timeout`; use server-side limits
 (`max_statement_time`, `max_execution_time`, lock timeouts) or `OPTIONS["read_timeout"]`, which limits every answer
 of the server. Connections that a pool opens later (when it grows or replaces one) are limited by the pool's
-`timeout`, not by `connect_timeout`. A login that fails or is cancelled aborts its transport at once, also after
-TLS is established.
+`timeout`, not by `connect_timeout`. A login of `setup()` (or of the first query of a process without `setup()`)
+that fails or is cancelled aborts its transport at once, also after TLS is established.
 
 **TLS:** asyncmy uses TLS only if `OPTIONS` has `ssl`; mysqlclient uses it whenever the server offers it. Between hosts, set
 `"OPTIONS": {"ssl": {"ca": "/path/to/ca.pem"}}`, which both drivers accept. asyncmy then verifies the certificate and the host

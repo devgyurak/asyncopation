@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/mysql.md source-sha256=9ab3bcb7ff4c -->
+<!-- i18n: source=docs/guide/mysql.md source-sha256=f66432aeac52 -->
 # MySQL과 MariaDB
 
 > **`kill_on_cancel`부터 정한다.** 기본값은 꺼짐이다. 요청이 락을 기다리는 동안 클라이언트가 연결을 끊으면 요청은 취소되지만,
@@ -44,7 +44,8 @@
 `init_command`는 이제 Django가 기다리는 곳에서 실패한다. `setup()` 뒤의 쿼리는 `connect_timeout`이 제한하지 않는다.
 서버 쪽 제한(`max_statement_time`, `max_execution_time`, 락 대기 시간)이나 서버의 모든 응답을 제한하는
 `OPTIONS["read_timeout"]`을 쓴다. 풀이 나중에(커지거나 연결을 바꿀 때) 여는 연결은 `connect_timeout`이 아니라
-풀의 `timeout`이 제한한다. 실패하거나 취소된 로그인은 TLS가 맺어진 뒤에도 전송을 바로 끊는다.
+풀의 `timeout`이 제한한다. `setup()`의 로그인(`setup()` 없이 처음 실행한 쿼리가 여는 로그인도 포함)이 실패하거나
+취소되면 TLS가 맺어진 뒤에도 전송을 바로 끊는다.
 
 **TLS:** mysqlclient는 서버가 지원하면 언제나 TLS를 쓰지만, asyncmy는 `OPTIONS`에 `ssl`이 있을 때만 쓴다. 서버가 다른 호스트에
 있으면 두 드라이버가 모두 받는 `"OPTIONS": {"ssl": {"ca": "/path/to/ca.pem"}}`을 설정한다. 그러면 asyncmy가 인증서와 호스트

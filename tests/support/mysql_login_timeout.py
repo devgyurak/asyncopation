@@ -279,7 +279,7 @@ async def stall_server(
 
 @dataclass
 class TlsStallServer:
-    """A server that completes TLS + auth, reads the first query and then stops reading."""
+    """A TLS server that answers setup queries with OK and stalls on the first ``SELECT``."""
 
     port: int
     ca: str
@@ -335,10 +335,16 @@ async def _serve_tls_stall(listener: socket.socket, context: Any, state: TlsStal
     with sock:
         try:
             with suppress(asyncio.IncompleteReadError, ConnectionError, OSError):
-                sequence, _reader, writer = await _greet(sock, context)
+                sequence, reader, writer = await _greet(sock, context)
                 writer.write(len(_OK).to_bytes(3, "little") + bytes([sequence + 1]) + _OK)
                 await writer.drain()
-                await _read(_reader)
+                packet_sequence, payload = await _read(reader)
+                while b"SELECT" not in payload.upper():
+                    writer.write(
+                        len(_OK).to_bytes(3, "little") + bytes([(packet_sequence + 1) & 0xFF]) + _OK
+                    )
+                    await writer.drain()
+                    packet_sequence, payload = await _read(reader)
                 state.reached.set()
                 writer.transport.pause_reading()
                 await state.release.wait()
@@ -425,6 +431,40 @@ async def open_error(driver: MySQLDriver) -> tuple[BaseException | None, float]:
     except BaseException as exc:
         error = exc
     return error, time.monotonic() - started
+
+
+@dataclass(frozen=True)
+class TlsInterruption:
+    error: BaseException | None
+    reached: bool
+    closed: bool
+
+
+async def cancel_tls_open(driver: MySQLDriver, server: TlsStallServer) -> TlsInterruption:
+    task = asyncio.create_task(driver.open())
+    reached = await server.wait_reached(within=2.0)
+    task.cancel()
+    error: BaseException | None = None
+    try:
+        await task
+    except BaseException as exc:
+        error = exc
+    closed = await server.wait_peer_closed(within=1.0)
+    return TlsInterruption(error, reached, closed)
+
+
+async def time_out_tls_open(
+    driver: MySQLDriver, server: TlsStallServer, *, within: float = 0.8
+) -> TlsInterruption:
+    error: BaseException | None = None
+    try:
+        async with asyncio.timeout(within):
+            await driver.open()
+    except BaseException as exc:
+        error = exc
+    reached = await server.wait_reached(within=0.5)
+    closed = await server.wait_peer_closed(within=1.0)
+    return TlsInterruption(error, reached, closed)
 
 
 async def open_failing(driver: MySQLDriver, server: StallServer) -> OpenFailure:

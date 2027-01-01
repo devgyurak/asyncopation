@@ -63,7 +63,8 @@ def raise_login_timeout(exc: BaseException, limit: float, alias: str) -> NoRetur
     """
     try:
         clear_library_frames(exc, "asyncmy")
-        seconds = f"{limit:g} second" if limit == 1 else f"{limit:g} seconds"
+        shown = f"{limit:g}"
+        seconds = f"{shown} second" if shown == "1" else f"{shown} seconds"
         raw = asyncmy.errors.OperationalError(
             2013,
             f"Lost connection to MySQL server during login for {alias!r} "

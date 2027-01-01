@@ -433,8 +433,9 @@ under a statement of another task; only `rolled_back()` needs it:
   message, maps through an asyncmy error so `is_disconnect()` is true, and clears the library frames of the
   timeout and the cancellation behind it; asyncmy's own TCP/TLS timeout (2003) and a caller's cancellation or
   enclosing `asyncio.timeout` propagate unchanged. A failed or cancelled attempt aborts the transport of the
-  connection it was opening and of every connection already in the pool (no 30 s TLS close_notify wait),
-  closes the pool and leaves the driver retryable. On PostgreSQL the pool worker calls the function;
+  connection it was opening (the probe keeps the aborting close through its `SELECT`, so a cancelled read
+  inside asyncmy aborts before it clears `_transport`) and of every connection already in the pool (no 30 s
+  TLS close_notify wait), closes the pool and leaves the driver retryable. On PostgreSQL the pool worker calls the function;
   the last error is kept without frames as the cause of the `PoolTimeout` a timed-out borrow maps to
   `OperationalError`, and is cleared by the next success, `close()`, and a failed or cancelled startup
   (which forgets before cleanup, closes despite cancellation, and captures the active call's timeout as the
@@ -516,9 +517,10 @@ under a statement of another task; only `rolled_back()` needs it:
   `SupportsServerData` protocol (ADR-0003 Decision 2). Each connection attempt of `open()` (the probe
   and each of the `min_size` connections, the latter constructed directly as an asyncmy `Connection`
   under one deadline each and appended to `Pool._free`, with `Pool._minsize` set to `min_size`) has its
-  own `OPTIONS["connect_timeout"]` deadline, raised by the `asyncio.timeout` of the caller's task; a
-  failed or cancelled login or a failed warm-up aborts the asyncmy transports at once (no TLS
-  close_notify wait) and closes what was opened through `_close_pool()`.
+  own `OPTIONS["connect_timeout"]` deadline, raised by the `asyncio.timeout` of the caller's task; the
+  probe keeps the aborting `close` override through its `SELECT`. A failed or cancelled login or a failed
+  warm-up aborts the asyncmy transports at once (no TLS close_notify wait) and closes what was opened
+  through `_close_pool()`.
 - **Oracle** (`drivers/oracle`, python-oracledb in Thin mode, [ADR-0024](adr/0024-oracle-driver.md); the integration
   and the E2E tests run on Oracle 23 for every pull request and on 21 every night, #157). `_django/oracle_params.py` holds Django's own cursor class, which prepares statements and parameters and sends nothing;
   `cursor.py` puts it around a cursor of an `AsyncConnection` and fetches LOB columns with their rows, as text and bytes. `session.py` is one

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/mysql.md source-sha256=9ab3bcb7ff4c -->
+<!-- i18n: source=docs/guide/mysql.md source-sha256=f66432aeac52 -->
 # MySQL e MariaDB
 
 > **Decida primeiro sobre `kill_on_cancel`.** Ele vem desativado por padrão. Quando um cliente se desconecta enquanto sua requisição espera por um bloqueio, a
@@ -50,7 +50,8 @@ também cobre `init_command` e a consulta da sondagem: um `init_command` mais le
 As consultas depois de `setup()` não são limitadas por `connect_timeout`; use limites do servidor (`max_statement_time`,
 `max_execution_time`, tempos de espera de bloqueio) ou `OPTIONS["read_timeout"]`, que limita cada resposta do servidor.
 As conexões que um pool abre depois (quando cresce ou substitui uma) são limitadas pelo `timeout` do pool, não por
-`connect_timeout`. Um login que falha ou é cancelado aborta o transporte na hora, também depois de estabelecido o TLS.
+`connect_timeout`. Um login de `setup()` (ou da primeira consulta de um processo sem `setup()`) que falha ou é
+cancelado aborta o transporte na hora, também depois de estabelecido o TLS.
 
 **TLS:** o asyncmy só usa TLS se `OPTIONS` tiver `ssl`; o mysqlclient o usa sempre que o servidor o oferece. Entre hosts diferentes, defina
 `"OPTIONS": {"ssl": {"ca": "/path/to/ca.pem"}}`, que os dois drivers aceitam. O asyncmy então verifica o certificado e o nome do

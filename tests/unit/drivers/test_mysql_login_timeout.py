@@ -1,5 +1,7 @@
 """MySQL/MariaDB: `setup()` and the first query are bounded on a server that stops answering (#177)."""
 
+from asyncio import CancelledError
+
 import pytest
 from django.db import OperationalError
 
@@ -10,6 +12,7 @@ from tests.support.mysql_login_timeout import (
     cancel_open_during_password_then_retry,
     cancel_open_then_retry,
     cancel_setup_during_min_size_fill,
+    cancel_tls_open,
     compare_silent_server_with_django,
     compare_slow_init_command_with_django,
     configured_alias,
@@ -28,6 +31,7 @@ from tests.support.mysql_login_timeout import (
     setup_error,
     setup_fails_then_retries,
     stall_server,
+    time_out_tls_open,
     tls_options,
     tls_stall_server,
 )
@@ -59,6 +63,7 @@ def test_the_login_limit_comes_from_connect_timeout(option, expected):
     [
         pytest.param(0, ValueError, id="zero"),
         pytest.param(False, ValueError, id="false"),
+        pytest.param(True, ValueError, id="true"),
         pytest.param(float("inf"), ValueError, id="inf"),
         pytest.param(float("nan"), ValueError, id="nan"),
         pytest.param(10**12, ValueError, id="too-large"),
@@ -122,10 +127,18 @@ async def test_a_stalled_tls_handshake_raises_operational_error_within_the_limit
 
 
 @pytest.mark.timeout(5)
-async def test_a_tls_login_stalled_at_the_first_query_closes_the_socket_immediately(tmp_path):
-    # given: TLS and auth complete; the server reads the first query and stops reading
+@pytest.mark.parametrize(
+    "extra",
+    [
+        pytest.param({}, id="probe-query"),
+        pytest.param({"init_command": "SELECT 1"}, id="init-command"),
+    ],
+)
+async def test_a_tls_login_stalled_at_a_query_closes_the_socket_immediately(tmp_path, extra):
+    # given: TLS and auth complete; the server stops reading at a login query
     async with tls_stall_server(tmp_path) as server:
-        driver = driver_for(server, options={"connect_timeout": 0.5, "ssl": {"ca": server.ca}})
+        options = {"connect_timeout": 0.5, "ssl": {"ca": server.ca}, **extra}
+        driver = driver_for(server, options=options)
         # when
         error, _elapsed = await open_error(driver)
         reached = await server.wait_reached(within=1.0)
@@ -135,6 +148,32 @@ async def test_a_tls_login_stalled_at_the_first_query_closes_the_socket_immediat
     assert error.args[0] == 2013
     assert reached is True
     assert closed is True
+
+
+@pytest.mark.timeout(5)
+async def test_cancelling_a_tls_login_stalled_at_the_probe_query_closes_the_socket(tmp_path):
+    # given: the server stops reading at the probe SELECT after TLS and connect() finished
+    async with tls_stall_server(tmp_path) as server:
+        driver = driver_for(server, options={"connect_timeout": 5, "ssl": {"ca": server.ca}})
+        # when
+        outcome = await cancel_tls_open(driver, server)
+    # then
+    assert type(outcome.error) is CancelledError
+    assert outcome.reached is True
+    assert outcome.closed is True
+
+
+@pytest.mark.timeout(5)
+async def test_an_outer_timeout_during_a_tls_probe_query_closes_the_socket_immediately(tmp_path):
+    # given: the caller's own deadline is shorter than connect_timeout
+    async with tls_stall_server(tmp_path) as server:
+        driver = driver_for(server, options={"connect_timeout": 5, "ssl": {"ca": server.ca}})
+        # when
+        outcome = await time_out_tls_open(driver, server)
+    # then: the caller's timeout propagates unchanged and the transport is aborted
+    assert type(outcome.error) is TimeoutError
+    assert outcome.reached is True
+    assert outcome.closed is True
 
 
 @pytest.mark.timeout(5)
@@ -473,6 +512,7 @@ async def test_a_silent_server_times_out_with_the_same_error_class_and_number_as
     assert outcome.async_error.args[0] == 2013
     assert outcome.sync_error.args[0] == 2013
     assert outcome.async_error.args[1].startswith("Lost connection to MySQL server")
+    assert outcome.async_error.args[1].endswith("(connect_timeout of 1 second expired)")
     assert outcome.sync_error.args[1].startswith("Lost connection to MySQL server")
     assert outcome.async_elapsed < 1.8
     assert outcome.sync_elapsed < 1.8

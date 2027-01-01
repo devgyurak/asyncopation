@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import suppress
 from typing import Any, NoReturn
 
 import asyncmy
@@ -41,6 +42,8 @@ class _LoginDeadline:
     __slots__ = ("_entered", "_timeout")
 
     def __init__(self, limit: Any) -> None:
+        if isinstance(limit, bool):
+            raise ValueError("connect_timeout should be >0 and <=31536000")
         valid = isinstance(limit, (int, float)) and 0 < limit <= 31536000
         self._timeout: asyncio.Timeout | None = (
             asyncio.timeout(limit + _LOGIN_TIMEOUT_MARGIN) if valid else None
@@ -78,10 +81,8 @@ class _LoginDeadline:
         if when is None:
             return None
         remaining = when - asyncio.get_running_loop().time()
-        if remaining <= 0:
-            return None
         timeout.reschedule(None)
-        return remaining
+        return max(remaining, 0.0)
 
     def resume(self, remaining: float | None) -> None:
         if remaining is not None and self._timeout is not None and self._entered:
@@ -119,7 +120,8 @@ def _abort_connection(raw: Any, close: Any = None) -> None:
     transport = getattr(raw, "_transport", None)
     abort = getattr(transport, "abort", None)
     if abort is not None:
-        abort()
+        with suppress(Exception):
+            abort()
     closer = raw.close if close is None else close
     closer()
 
@@ -130,11 +132,14 @@ async def _connect_raw(
     *,
     pooled: bool,
     sql_auto_is_null: bool = False,
+    abort_until_done: bool = False,
 ) -> Any:
     """Open one asyncmy connection; a failed or cancelled login aborts its transport.
 
     A graceful ``Connection.close()`` of an established TLS connection sends close_notify and can
     wait 30 s for a silent server; the driver closes failed logins and a failed warm-up at once.
+    The aborting ``close`` stays on the instance after ``connect()`` when ``abort_until_done`` is
+    set (the probe keeps it through its ``SELECT``), and the caller removes it.
     """
     if pooled:
         raw = asyncmy.connection.Connection(
@@ -152,9 +157,10 @@ async def _connect_raw(
         await raw.connect()
     except BaseException:
         _abort_connection(raw, original_close)
+        raw.__dict__.pop("close", None)
         raise
-    finally:
-        raw.close = original_close
+    if not abort_until_done:
+        raw.__dict__.pop("close", None)
     return raw
 
 
@@ -378,16 +384,20 @@ class MySQLDriver:
         limited_password = None if password is None else _LoginPassword(password, deadline)
         try:
             async with deadline:
-                raw = await _connect_raw(config, limited_password, pooled=False)
+                raw = await _connect_raw(
+                    config, limited_password, pooled=False, abort_until_done=True
+                )
                 try:
                     async with raw.cursor() as cursor:
                         await cursor.execute(MYSQL_SERVER_DATA_SQL)
                         row = await cursor.fetchone()
+                    raw.__dict__.pop("close", None)
                     await raw.ensure_closed()
                     raw = None
                 except BaseException:
                     if raw is not None:
                         _abort_connection(raw)
+                        raw.__dict__.pop("close", None)
                         raw = None
                     raise
             data = MySQLServerData.from_row(row)

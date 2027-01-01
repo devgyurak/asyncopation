@@ -35,8 +35,9 @@ class _LoginDeadline:
 
     The password function's own await is paused out of this deadline (ADR-0027 Decision 6): it
     keeps the pool ``timeout`` as its only limit. A caller's cancellation or enclosing
-    ``asyncio.timeout`` is not its own and propagates unchanged. An invalid ``connect_timeout``
-    leaves the deadline off so asyncmy reports its own configuration error.
+    ``asyncio.timeout`` is not its own and propagates unchanged. Values asyncmy rejects leave the
+    deadline off so asyncmy reports its own configuration error; a boolean is rejected here with
+    ``ValueError`` (asyncmy would accept ``True`` as one second).
     """
 
     __slots__ = ("_entered", "_timeout")
@@ -402,9 +403,6 @@ class MySQLDriver:
                     raise
             data = MySQLServerData.from_row(row)
         except Exception as exc:
-            if raw is not None:
-                _abort_connection(raw)
-                raw = None
             if isinstance(exc, TimeoutError) and deadline.expired():
                 raise_login_timeout(exc, config.connect_timeout, config.alias)
             clear_library_frames(exc, "asyncmy")
@@ -412,9 +410,6 @@ class MySQLDriver:
             if original is None:
                 raise_translated(exc)
         except BaseException as exc:
-            if raw is not None:
-                _abort_connection(raw)
-                raw = None
             clear_library_frames(exc, "asyncmy")
             raise
         if original is not None:

@@ -71,7 +71,7 @@ def test_the_login_limit_comes_from_connect_timeout(option, expected):
         pytest.param("five", TypeError, id="text"),
     ],
 )
-async def test_an_invalid_connect_timeout_still_raises_asyncmys_error(option, expected):
+async def test_an_invalid_connect_timeout_is_rejected_before_any_connection(option, expected):
     # given
     async with stall_server() as server:
         driver = driver_for(server, options={"connect_timeout": option})
@@ -137,7 +137,7 @@ async def test_a_stalled_tls_handshake_raises_operational_error_within_the_limit
 async def test_a_tls_login_stalled_at_a_query_closes_the_socket_immediately(tmp_path, extra):
     # given: TLS and auth complete; the server stops reading at a login query
     async with tls_stall_server(tmp_path) as server:
-        options = {"connect_timeout": 0.5, "ssl": {"ca": server.ca}, **extra}
+        options = {"connect_timeout": 0.8, "ssl": {"ca": server.ca}, **extra}
         driver = driver_for(server, options=options)
         # when
         error, _elapsed = await open_error(driver)

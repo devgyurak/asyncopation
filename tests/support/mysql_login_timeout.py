@@ -454,15 +454,18 @@ async def cancel_tls_open(driver: MySQLDriver, server: TlsStallServer) -> TlsInt
 
 
 async def time_out_tls_open(
-    driver: MySQLDriver, server: TlsStallServer, *, within: float = 0.8
+    driver: MySQLDriver, server: TlsStallServer, *, within: float = 0.5
 ) -> TlsInterruption:
+    task = asyncio.create_task(driver.open())
+    reached = await server.wait_reached(within=2.0)
     error: BaseException | None = None
     try:
         async with asyncio.timeout(within):
-            await driver.open()
+            await task
     except BaseException as exc:
         error = exc
-    reached = await server.wait_reached(within=0.5)
+    with suppress(BaseException):
+        await task
     closed = await server.wait_peer_closed(within=1.0)
     return TlsInterruption(error, reached, closed)
 

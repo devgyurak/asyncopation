@@ -1,0 +1,178 @@
+---
+import LanguageSelect from 'virtual:starlight/components/LanguageSelect';
+import Search from 'virtual:starlight/components/Search';
+import SiteTitle from 'virtual:starlight/components/SiteTitle';
+import SocialIcons from 'virtual:starlight/components/SocialIcons';
+import texts from '../generated/texts.json';
+import SiteMenu from './SiteMenu.astro';
+import ThemeSelect from './ThemeSelect.astro';
+
+const { hasSidebar, locale } = Astro.locals.starlightRoute;
+const t = texts[(locale ?? 'en') as keyof typeof texts].landing;
+const home = locale ? `/${locale}/` : '/';
+const inReleases = Astro.url.pathname.startsWith(`${home}releases/`);
+---
+
+<div class="bar">
+  <div class="title"><SiteTitle /></div>
+  <nav class="places print:hidden" aria-label="Asyncopation">
+    <a href={`${home}setup/`} aria-current={hasSidebar && !inReleases ? 'true' : undefined}>{t.guide}</a>
+    <a href={`${home}releases/`} aria-current={inReleases ? 'true' : undefined}>{t.releases}</a>
+  </nav>
+  <div class="search print:hidden"><Search /></div>
+  <div class="tools print:hidden">
+    <div class="social"><SocialIcons /></div>
+    <ThemeSelect />
+    <LanguageSelect />
+  </div>
+</div>
+{/* On a phone every page has the same header: logo, search, menu. Starlight brings the menu only for a page with a sidebar. */}
+{!hasSidebar && <SiteMenu />}
+
+<style>
+  .bar {
+    --control: 2.25rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    height: 100%;
+  }
+
+  .title {
+    flex: none;
+  }
+
+  .title :global(img) {
+    width: 7.75rem;
+    height: auto;
+  }
+
+  .search {
+    margin-inline-start: auto;
+  }
+
+  .search :global(button[data-open-modal]) {
+    justify-content: center;
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .places,
+  .tools {
+    display: none;
+    align-items: center;
+  }
+
+  .places a {
+    display: flex;
+    align-items: center;
+    min-height: var(--control);
+    color: var(--sl-color-gray-3);
+    font-size: 0.9375rem;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .places a:hover,
+  .places a[aria-current] {
+    color: var(--sl-color-white);
+  }
+
+  .places a[aria-current] {
+    font-weight: 600;
+  }
+
+  .social :global(a) {
+    display: grid;
+    place-items: center;
+    width: var(--control);
+    height: var(--control);
+    margin: 0;
+    padding: 0;
+    color: var(--sl-color-gray-3);
+  }
+
+  .social :global(a:hover) {
+    color: var(--sl-color-white);
+  }
+
+  @media (min-width: 50rem) {
+    .bar {
+      gap: 0.75rem;
+    }
+
+    .title :global(img) {
+      width: 9.5rem;
+    }
+
+    .places {
+      display: flex;
+      gap: 1.25rem;
+      margin-inline-start: 1rem;
+    }
+
+    .tools {
+      display: flex;
+      gap: 0.5rem;
+    }
+
+    /* Only the glass: the words are needed for the links and the language here. */
+    .search :global(button[data-open-modal]) {
+      width: var(--control);
+      height: var(--control);
+      padding: 0;
+    }
+
+    .search :global(button[data-open-modal] > :not(svg)) {
+      display: none;
+    }
+
+    .tools :global(starlight-lang-select) {
+      margin-inline-start: 0.25rem;
+    }
+
+    .tools :global(starlight-lang-select select) {
+      width: auto;
+      height: var(--control);
+      margin-inline-end: 0;
+      padding-block: 0;
+      padding-inline-end: 1.375rem;
+      /* As wide as the language shown, so that the arrow is next to it. Without it: as wide as the longest. */
+      field-sizing: content;
+    }
+  }
+
+  @media (min-width: 50rem) and (pointer: coarse) {
+    .bar {
+      --control: 2.75rem;
+    }
+  }
+
+  @media (min-width: 64.01rem) {
+    .bar {
+      gap: 1.25rem;
+    }
+
+    .title :global(img) {
+      width: 11.5rem;
+    }
+
+    .places {
+      gap: 1.75rem;
+    }
+
+    .search {
+      width: 16rem;
+    }
+
+    .search :global(button[data-open-modal]) {
+      justify-content: flex-start;
+      width: 100%;
+      padding-inline: 0.75rem 0.5rem;
+    }
+
+    .search :global(button[data-open-modal] > :not(svg)) {
+      display: flex;
+    }
+  }
+</style>

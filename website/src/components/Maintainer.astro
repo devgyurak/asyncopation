@@ -1,0 +1,24 @@
+---
+import site from '../generated/site.json';
+
+const profile = site.repository.slice(0, site.repository.lastIndexOf('/'));
+---
+
+<p class="maintained" lang="en">Maintained by <a href={profile}>{profile.slice(profile.lastIndexOf('/') + 1)}</a></p>
+
+<style>
+  .maintained {
+    margin: 0;
+    color: var(--sl-color-gray-3);
+    font-size: 0.9375rem;
+  }
+
+  .maintained.maintained a {
+    color: inherit;
+    text-underline-offset: 0.2em;
+  }
+
+  .maintained.maintained a:hover {
+    color: var(--sl-color-white);
+  }
+</style>

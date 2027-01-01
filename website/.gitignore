@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.astro/
+.wrangler/
+# Written by scripts/content.mjs from docs/guide, CHANGELOG.md, README*.md, branding/ and texts/
+src/content/
+src/generated/
+public/

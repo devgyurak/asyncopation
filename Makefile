@@ -164,6 +164,14 @@ trivy: ## Known vulnerabilities, Dockerfile mistakes and secrets (needs docker; 
 	docker run --rm -v "$(CURDIR)":/src:ro -v asyncopation-trivy-cache:/root/.cache/trivy -w /src \
 	  $(TRIVY_IMAGE) fs --no-progress .
 
+# ------------------------------------------------------------------ website
+.PHONY: website website-dev
+website: ## Build the website in website/dist and check its links (needs node 22.23.4 or later)
+	cd website && npm ci --ignore-scripts && npm run build
+
+website-dev: ## The website on http://localhost:4321 (after `make website`; run it again for changed documents)
+	cd website && npm run dev
+
 # ------------------------------------------------------------------ benchmarks
 .PHONY: bench-micro bench bench-external-wait bench-free-threading bench-compare
 bench-micro: ## In-process micro-benchmarks (needs db-up)

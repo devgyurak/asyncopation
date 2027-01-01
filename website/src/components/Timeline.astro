@@ -1,0 +1,197 @@
+---
+// The idea of docs/images/gather-*.svg, drawn once over time: the bars have the slant of the logo, and a bar
+// needs as long to appear as the query takes.
+const { t } = Astro.props;
+const queries = [33.5, 25, 39.5];
+const starts = [0, 34.25, 60.5];
+const style = (start: number, width: number) => `--start:${start};--width:${width}`;
+---
+
+<figure class="timeline" role="group" aria-label={`${t.django}: ${t.djangoHow}. Asyncopation: ${t.oursHow}.`}>
+  <div class="row">
+    <p><strong>{t.django}</strong><span>{t.djangoHow}</span></p>
+    <div class="lanes">
+      <div class="lane">
+        {queries.map((width, i) => <span class="bar" style={style(starts[i]!, width)}>query {i + 1}</span>)}
+      </div>
+      <span class="done" style="--at:100">{t.done}</span>
+    </div>
+  </div>
+  <div class="row ours">
+    <p><strong>Asyncopation</strong><span>{t.oursHow}</span></p>
+    <div class="lanes">
+      {queries.map((width, i) => <div class="lane"><span class="bar" style={style(0, width)}>query {i + 1}</span></div>)}
+      <span class="done" style="--at:39.5">{t.done}</span>
+    </div>
+  </div>
+  <figcaption>
+    <span set:html={t.sketch} />
+    <button type="button" data-replay>{t.replay}</button>
+  </figcaption>
+</figure>
+
+<script>
+  const figure = document.querySelector<HTMLElement>('.timeline')!;
+  figure.querySelector('[data-replay]')!.addEventListener('click', () => {
+    // Off and on again: getAnimations() no longer lists an animation that has ended.
+    figure.classList.add('rewound');
+    figure.getBoundingClientRect();
+    figure.classList.remove('rewound');
+  });
+</script>
+
+<style>
+  @property --shown {
+    syntax: '<number>';
+    inherits: false;
+    initial-value: 1;
+  }
+
+  .timeline {
+    --height: clamp(2.25rem, 4.4vw, 3.25rem);
+    --slant: calc(var(--height) * 0.414);
+    --total: 2.6s;
+    --scale: 0.9;
+    display: grid;
+    gap: clamp(1.5rem, 3vw, 2.25rem);
+    margin: 0;
+  }
+
+  .row {
+    display: grid;
+    gap: 0.625rem 2rem;
+  }
+
+  p strong {
+    display: block;
+    color: var(--sl-color-white);
+    font-weight: 600;
+    line-height: 1.35;
+  }
+
+  p span {
+    color: var(--sl-color-gray-3);
+    font-size: 0.9375rem;
+  }
+
+  .lanes {
+    position: relative;
+    display: grid;
+    gap: 0.375rem;
+  }
+
+  .lane {
+    position: relative;
+    height: var(--height);
+  }
+
+  .bar {
+    --end: calc(var(--slant) + (100% - var(--slant)) * var(--shown));
+    --foot: calc((100% - var(--slant)) * var(--shown));
+    position: absolute;
+    inset-block: 0;
+    left: calc(var(--start) * 1% * var(--scale));
+    width: calc(var(--width) * 1% * var(--scale) + var(--slant) * 0.5);
+    display: grid;
+    place-items: center;
+    background: var(--bar);
+    color: var(--bar-text);
+    clip-path: polygon(var(--slant) 0, var(--end) 0, var(--foot) 100%, 0 100%);
+    font-size: clamp(0.75rem, 1.5vw, 0.9375rem);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .ours .bar {
+    background: var(--late);
+    color: var(--late-text);
+  }
+
+  .done {
+    position: absolute;
+    inset-block: -0.375rem;
+    left: calc(var(--at) * 1% * var(--scale) + var(--slant) * 0.5 + 0.375rem);
+    display: flex;
+    align-items: center;
+    padding-inline-start: 0.5rem;
+    border-inline-start: 1.5px dashed var(--sl-color-gray-3);
+    color: var(--sl-color-gray-3);
+    font-size: clamp(0.75rem, 1.5vw, 0.9375rem);
+  }
+
+  figcaption {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.25rem 1.5rem;
+    color: var(--sl-color-gray-3);
+    font-size: 0.9375rem;
+  }
+
+  button {
+    display: none;
+    min-height: 2.25rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--sl-color-gray-3);
+    font: inherit;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.2em;
+    cursor: pointer;
+  }
+
+  button:hover {
+    color: var(--sl-color-white);
+  }
+
+  /* Room for the word at the end of the longer row. */
+  @media (max-width: 30rem) {
+    .timeline {
+      --scale: 0.84;
+    }
+  }
+
+  @media (min-width: 56rem) {
+    .row {
+      grid-template-columns: 15rem 1fr;
+      align-items: center;
+    }
+
+    figcaption {
+      padding-inline-start: 17rem;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .bar {
+      animation: run calc(var(--width) / 100 * var(--total)) linear calc(0.4s + var(--start) / 100 * var(--total)) backwards;
+    }
+
+    .done {
+      animation: appear 0.2s ease-out calc(0.4s + var(--at) / 100 * var(--total)) backwards;
+    }
+
+    .rewound :is(.bar, .done) {
+      animation: none;
+    }
+
+    button {
+      display: block;
+    }
+  }
+
+  @keyframes run {
+    from {
+      --shown: 0;
+    }
+  }
+
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
+  }
+</style>

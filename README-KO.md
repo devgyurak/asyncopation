@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=be63bef9e7cd -->
+<!-- i18n: source=README.md source-sha256=17e50d36a17a -->
 <div align="center">
 
 <p>
@@ -10,7 +10,7 @@
 
 **Django ORM을 위한 진짜 비동기 실행 계층**
 
-[빠른 시작](#빠른-시작) · [가이드](#가이드) · [Django async ORM에서 옮겨오기](docs/guide/migration-KO.md) · [API 참조](docs/guide/reference-KO.md) · [English](README.md) · [스페인어](README-ES.md) · [포르투갈어](README-PT.md)
+[웹사이트](https://asyncopation.devgyurak.com/ko/) · [빠른 시작](#빠른-시작) · [가이드](#가이드) · [Django async ORM에서 옮겨오기](docs/guide/migration-KO.md) · [API 참조](docs/guide/reference-KO.md) · [English](README.md) · [스페인어](README-ES.md) · [포르투갈어](README-PT.md)
 
 [![CI](https://github.com/devgyurak/asyncopation/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/devgyurak/asyncopation/actions/workflows/ci.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-4A515B)](pyproject.toml)
@@ -133,6 +133,8 @@ async def rename(request, pk):
 
 ## 가이드
 
+가이드는 검색을 지원하는 **[asyncopation.devgyurak.com](https://asyncopation.devgyurak.com/ko/)** 에서도 볼 수 있다.
+
 | 쪽 | |
 |---|---|
 | [설정](docs/guide/setup-KO.md) | 설치, ASGI, 커넥션 풀 |
@@ -200,6 +202,7 @@ make test-e2e               # 하네스 사이트와 API 프레임워크 예제�
 make bench-micro            # 프로세스 내 마이크로 벤치마크
 make bench                  # k6 부하 테스트: WSGI vs ASGI 코어 vs Asyncopation
 make bench-external-wait    # 요청이 외부 서비스를 기다리는 동안의 커넥션 수 (PostgreSQL)
+make website                # 가이드로 웹사이트를 빌드하고 링크를 검사한다(node 필요)
 make help                   # 나머지 전부
 ```
 

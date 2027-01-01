@@ -9,7 +9,7 @@
 
 **Truly asynchronous execution for the Django ORM**
 
-[Quick start](#quick-start) · [Guide](#guide) · [Moving from Django's async ORM](docs/guide/migration.md) · [API reference](docs/guide/reference.md) · [Spanish](README-ES.md) · [Korean](README-KO.md) · [Portuguese](README-PT.md)
+[Website](https://asyncopation.devgyurak.com/) · [Quick start](#quick-start) · [Guide](#guide) · [Moving from Django's async ORM](docs/guide/migration.md) · [API reference](docs/guide/reference.md) · [Spanish](README-ES.md) · [Korean](README-KO.md) · [Portuguese](README-PT.md)
 
 [![CI](https://github.com/devgyurak/asyncopation/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/devgyurak/asyncopation/actions/workflows/ci.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-4A515B)](pyproject.toml)
@@ -134,6 +134,8 @@ behind your back: `book.author` needs `select_related("author")` or `await book.
 
 ## Guide
 
+The guide is also on **[asyncopation.devgyurak.com](https://asyncopation.devgyurak.com/)**, with search.
+
 | Page | |
 |---|---|
 | [Setup](docs/guide/setup.md) | installation, ASGI, connection pools |
@@ -201,6 +203,7 @@ make test-e2e               # boots uvicorn on the harness site and the API fram
 make bench-micro            # in-process micro-benchmarks
 make bench                  # k6 load test: WSGI vs ASGI core vs Asyncopation
 make bench-external-wait    # connections while requests wait for another service (PostgreSQL)
+make website                # the website from the guide, with its links checked (needs node)
 make help                   # everything else
 ```
 

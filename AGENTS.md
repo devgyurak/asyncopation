@@ -27,7 +27,8 @@ Read before non-trivial work: `docs/design/plan.md` (plan and roadmap), `docs/ar
 | E2E | `make test-e2e` (installs the `examples` group for the API framework examples; `ASYNCOPATION_DB` as above; on MySQL/MariaDB the lifespan tests create a per-server user `ASYNCOPATION_DB_USER` through the root account, see the `test-db` skill) |
 | Everything | `make check-all` |
 | Benchmarks | `make bench-micro`, `make bench`, `make bench-external-wait` (PostgreSQL: connections while requests wait for another service), `make bench-free-threading` (PostgreSQL, in a container: threads against processes on Python 3.14t; results in `docs/free-threading.md`) |
-| Security scan | `make trivy` (needs docker; known vulnerabilities in `uv.lock`, Dockerfile mistakes, secrets; settings in `trivy.yaml`) |
+| Website | `make website` (builds `website/` from `docs/guide`, the README and the CHANGELOG and checks the links; needs node), `make website-dev` |
+| Security scan | `make trivy` (needs docker; known vulnerabilities in `uv.lock` and `website/package-lock.json`, Dockerfile mistakes, secrets; settings in `trivy.yaml`) |
 | Agent config | `make agents-sync` after editing `.agents/` |
 
 Always use `uv run ...` for Python tools; never `pip install`. Never add dependencies without
@@ -138,7 +139,7 @@ stop them from merging or tagging; this rule does.
 | [`port-django-internals`](.agents/skills/port-django-internals/SKILL.md) | Procedure for porting or reusing Django internals (ModelIterable, prefetch_one_level, Collector, fetch modes, get_or_create...) into async code with attribution, ledger entries and drift protection. Use before copying or importing any non-public Django code. |
 | [`review-change`](.agents/skills/review-change/SKILL.md) | Multi-agent code review workflow for the current change - mechanical gates, then arch-guardian, code-reviewer and test-reviewer in parallel, consolidated into one verdict. Use before every commit/PR on src/ or tests/, and when asked to review. |
 | [`test-db`](.agents/skills/test-db/SKILL.md) | Start, stop, reset and troubleshoot the docker-compose test databases (PostgreSQL 17, MySQL 8.4, MariaDB 11.8, Oracle 23) and the PgBouncer and ProxySQL proxy services, and select the backend or proxy for tests. Use when tests cannot connect or a backend- or proxy-specific run is needed. |
-| [`translate-docs`](.agents/skills/translate-docs/SKILL.md) | Keep -XX translations (README and docs/guide in Spanish -ES, Korean -KO and Portuguese -PT; docs/workflow.md and docs/design/plan.md in Korean) in sync with their English sources and stamp the i18n header. Use when guards report L201/L202/L203 or after editing a translated English document. |
+| [`translate-docs`](.agents/skills/translate-docs/SKILL.md) | Keep -XX translations (README, docs/guide and website/texts/site.md in Spanish -ES, Korean -KO and Portuguese -PT; docs/workflow.md and docs/design/plan.md in Korean) in sync with their English sources and stamp the i18n header. Use when guards report L201/L202/L203 or after editing a translated English document. |
 | [`write-adr`](.agents/skills/write-adr/SKILL.md) | Write an Architecture Decision Record for an expensive-to-reverse decision (connection strategy, public API, supported versions, driver behaviour). Use when architect says an ADR is needed or a change deviates from the plan. |
 | [`write-tests`](.agents/skills/write-tests/SKILL.md) | How to write tests in this repo - Given/When/Then markers, zero control flow, fixtures (readonly_db, writable_db, differential), parametrize/Hypothesis instead of loops. Use whenever creating or editing files under tests/. |
 <!-- agentsync:end -->

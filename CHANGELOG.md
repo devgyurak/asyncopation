@@ -5,6 +5,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- **A website for the documentation:** [asyncopation.devgyurak.com](https://asyncopation.devgyurak.com/), with the guide in English, Spanish, Korean and Portuguese, search, and the release notes (#182).
 - **Python 3.15** is supported. Nothing in the library had to change; the tests now run on it too (#179).
 
 ### Fixed

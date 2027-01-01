@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=55785205d4e8 -->
+<!-- i18n: source=README.md source-sha256=be63bef9e7cd -->
 <div align="center">
 
 <p>
@@ -214,12 +214,12 @@ O mysqlclient serve para os testes diferenciais do MySQL. Com ele instalado, exe
 wrapper do MySQL e as verificações de que "nenhum `MySQLdb` é carregado" só têm sentido ali (a CI as executa
 nos jobs de integração e do Django main).
 
-`harness/settings.py` lê `ASYNCOPATION_DB`, `ASYNCOPATION_DB_HOST`, `ASYNCOPATION_DB_NAME`,
+`harness/settings.py` lê `ASYNCOPATION_DB`, `ASYNCOPATION_DB_HOST`, `ASYNCOPATION_DB_NAME`, `ASYNCOPATION_TEST_DB_NAME`,
 `ASYNCOPATION_DB_USER`, `ASYNCOPATION_CONN_MAX_AGE`, `ASYNCOPATION_DB_POOL` e `ASYNCOPATION_LOG_LEVEL`. No MySQL/MariaDB,
 o servidor dos testes e2e de lifespan e o driver dos testes de `kill_on_cancel` se conectam com um usuário próprio, criado pela conta root
 do contêiner (`ASYNCOPATION_DB_ROOT_PASSWORD`, por padrão `asyncopation`; consulte a skill `test-db`).
 
-Ferramentas: uv, pytest (+ pytest-asyncio, pytest-django, pytest-timeout, Hypothesis), ruff (formatação + lint),
+Ferramentas: uv, pytest (+ pytest-asyncio, pytest-django, pytest-timeout, pytest-xdist, Hypothesis), ruff (formatação + lint),
 ty (tipos), import-linter (camadas), as verificações do projeto em `tools/guards`, k6 (carga).
 
 </details>

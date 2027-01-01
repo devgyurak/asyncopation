@@ -52,8 +52,8 @@ class Report:
 
 
 def _run(command: list[str], **env: str) -> str:
-    """In the settings of this session, which may name another database (``--ds``), and on the test database
-    of this process: a worker of pytest-xdist has its own."""
+    """In the settings of this session and on the test database of this process: a worker of pytest-xdist has
+    its own. Settings of ``--ds`` that name another one do not take that name over: run them without ``-n``."""
     inherited = {name: value for name, value in os.environ.items() if name != "PYTEST_ADDOPTS"}
     try:
         done = subprocess.run(
@@ -62,7 +62,8 @@ def _run(command: list[str], **env: str) -> str:
             env={
                 **inherited,
                 "DJANGO_SETTINGS_MODULE": settings.SETTINGS_MODULE,
-                "ASYNCOPATION_TEST_DB_NAME": settings.DATABASES["default"]["TEST"].get("NAME", ""),
+                # Django puts None there on Oracle, which has no test database.
+                "ASYNCOPATION_TEST_DB_NAME": settings.DATABASES["default"]["TEST"].get("NAME") or "",
                 **env,
             },
             stdout=subprocess.PIPE,

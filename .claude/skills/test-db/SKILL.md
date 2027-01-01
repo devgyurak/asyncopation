@@ -21,6 +21,7 @@ PostgreSQL and Oracle through their admin connections. It is read from
 
 `harness/settings.py` reads `ASYNCOPATION_DB` (backend), `ASYNCOPATION_DB_HOST`,
 `ASYNCOPATION_DB_NAME` (the e2e/bench servers point at the test database),
+`ASYNCOPATION_TEST_DB_NAME` (the name of the test database, default `test_asyncopation`),
 `ASYNCOPATION_DB_USER` (default `asyncopation`; the e2e lifespan server on MySQL/MariaDB logs in as
 its own `e2e_<epoch>_<hex>` user so its processlist sessions are countable),
 `ASYNCOPATION_ASGI_HANDLER` (`django`: the site runs on Django's ASGI handler, not ours), `ASYNCOPATION_CONN_MAX_AGE`, `ASYNCOPATION_DB_POOL` (the pool's `max_size`; on PostgreSQL and Oracle it turns on

@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=55785205d4e8 -->
+<!-- i18n: source=README.md source-sha256=be63bef9e7cd -->
 <div align="center">
 
 <p>
@@ -212,12 +212,12 @@ mysqlclient는 MySQL 차등 테스트에 쓰인다. 설치되어 있으면
 실행한다. MySQL wrapper drift 스위트와 "`MySQLdb`가 로드되지 않음" 검사는 그 환경에서만 의미가 있다
 (CI는 integration job과 Django main job에서 실행한다).
 
-`harness/settings.py`는 `ASYNCOPATION_DB`, `ASYNCOPATION_DB_HOST`, `ASYNCOPATION_DB_NAME`,
+`harness/settings.py`는 `ASYNCOPATION_DB`, `ASYNCOPATION_DB_HOST`, `ASYNCOPATION_DB_NAME`, `ASYNCOPATION_TEST_DB_NAME`,
 `ASYNCOPATION_DB_USER`, `ASYNCOPATION_CONN_MAX_AGE`, `ASYNCOPATION_DB_POOL`, `ASYNCOPATION_LOG_LEVEL`을 읽는다. MySQL/MariaDB에서
 e2e lifespan 테스트는 서버를, `kill_on_cancel` 테스트는 드라이버를, 컨테이너의 root 계정
 (`ASYNCOPATION_DB_ROOT_PASSWORD`, 기본값 `asyncopation`)으로 만든 전용 사용자로 접속시킨다(`test-db` 스킬 참고).
 
-도구: uv, pytest (+ pytest-asyncio, pytest-django, pytest-timeout, Hypothesis), ruff (포맷 + 린트),
+도구: uv, pytest (+ pytest-asyncio, pytest-django, pytest-timeout, pytest-xdist, Hypothesis), ruff (포맷 + 린트),
 ty (타입), import-linter (레이어), `tools/guards`의 프로젝트 가드, k6 (부하).
 
 </details>

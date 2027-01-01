@@ -1,6 +1,6 @@
 // Fails when a page in dist/ points to a page, a file or an anchor of the site that does not exist, or when the
 // inline code of a document is not in its page exactly as it is written there.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -35,7 +35,7 @@ for (const [path, { links }] of pages) {
     const target = decodeURIComponent(url.pathname);
     const anchor = decodeURIComponent(url.hash.slice(1));
     const page = pages.get(target);
-    if (!page && (target.endsWith('/') || !existsSync(join(DIST, target)))) problems.add(`${path}: nothing at ${link}`);
+    if (!page && (target.endsWith('/') || !statSync(join(DIST, target), { throwIfNoEntry: false })?.isFile())) problems.add(`${path}: nothing at ${link}`);
     else if (page && anchor && !page.ids.has(anchor)) problems.add(`${path}: no anchor for ${link}`);
   }
 }

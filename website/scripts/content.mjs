@@ -13,6 +13,7 @@ import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { toString } from 'mdast-util-to-string';
 import { micromark, parse as parser, postprocess, preprocess } from 'micromark';
 import { gfm, gfmHtml } from 'micromark-extension-gfm';
+import { decodeString } from 'micromark-util-decode-string';
 import { visit } from 'unist-util-visit';
 
 const SITE = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -113,7 +114,9 @@ function relink(text, source) {
   const edits = [];
   for (const [event, { type, start, end }] of postprocess(document)) {
     if (event !== 'enter' || !/^(resource|definition)DestinationString$/.test(type)) continue;
-    edits.push([start.offset, end.offset, target(text.slice(start.offset, end.offset), source)]);
+    const written = text.slice(start.offset, end.offset);
+    const url = target(decodeString(written), source);
+    if (url !== decodeString(written)) edits.push([start.offset, end.offset, url]);
   }
   for (const [start, end, url] of edits.sort((a, b) => b[0] - a[0])) text = text.slice(0, start) + url + text.slice(end);
   return text;
@@ -218,7 +221,10 @@ function writeReleases() {
   const releases = [];
   for (const { heading, body } of sections()) {
     const [, version, date] = heading.match(/^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})$/) ?? [];
-    if (!version) continue;
+    if (!version) {
+      if (heading !== '## [Unreleased]') problems.push(`CHANGELOG.md: "${heading}" is not "## [X.Y.Z] - YYYY-MM-DD"`);
+      continue;
+    }
     const links = `${date} · [GitHub](${REPOSITORY}/releases/tag/v${version}) · [PyPI](${PYPI}/${version}/)`;
     const description = summary(parse(body));
     const data = { title: version, description, slug: `releases/${version}`, editUrl: false };
@@ -226,6 +232,7 @@ function writeReleases() {
     code[`/releases/${version}/`] = codeOf(body);
     releases.push({ version, date, description });
   }
+  if (/^v\d/.test(REF) && !releases.some(({ version }) => `v${version}` === REF)) problems.push(`CHANGELOG.md has no section of ${REF}`);
   for (const [language, { landing, search }] of Object.entries(TEXTS)) {
     const list = releases.map(({ version, date, description }) => `## [${version}](${prefix(language)}releases/${version}/)\n\n${date}\n\n<p lang="en">${plain(description)}</p>`);
     const data = { title: landing.releases, description: search.releases, editUrl: false };

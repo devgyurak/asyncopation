@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=c828b657d84b -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=cbeb270c13aa -->
 # API 참조
 
 공개 이름 전부와 그것을 설명하는 쪽이다. 그 밖의 것과 밑줄로 시작하는 모듈, 속성은 내부용이며 예고 없이 바뀔 수 있다.
@@ -92,6 +92,7 @@
 | 설정 | 데이터베이스 | |
 |---|---|---|
 | `DATABASES[alias]["OPTIONS"]["pool"]` | PostgreSQL | `psycopg_pool.AsyncConnectionPool`의 옵션([설정](setup-KO.md)) |
+| `DATABASES[alias]["OPTIONS"]["connect_timeout"]` | MySQL, MariaDB | `setup()`과 지연 열기의 로그인마다 초, 기본 10. `init_command`와 프로브 쿼리까지 덮는다([MySQL](mysql-KO.md#드라이버와-옵션)) |
 | `DATABASES[alias]["ASYNCOPATION"]["pool"]` | MySQL, MariaDB, Oracle | `min_size`, `max_size`, `timeout`, `max_waiting`, `max_idle`([MySQL](mysql-KO.md), [Oracle](oracle-KO.md)) |
 | `DATABASES[alias]["ASYNCOPATION"]["kill_on_cancel"]` | MySQL, MariaDB | 취소된 태스크의 문장을 서버에서 멈춘다 |
 | `DATABASES[alias]["ASYNCOPATION"]["password"]` | 전부 | 연결마다 부르는 async 함수. `str`을 돌려준다([설정](setup-KO.md#함수에서-비밀번호를-받기)) |

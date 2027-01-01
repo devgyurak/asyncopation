@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/mysql.md source-sha256=9b5c20bb5b3a -->
+<!-- i18n: source=docs/guide/mysql.md source-sha256=38389bcb4133 -->
 # MySQL y MariaDB
 
 > **Decide primero sobre `kill_on_cancel`.** Está desactivado por defecto. Cuando un cliente se desconecta mientras su solicitud espera un bloqueo, la
@@ -36,6 +36,20 @@
 Las `OPTIONS` se comparten con mysqlclient y se comprueban contra `asyncmy.connect`: una clave que solo conoce mysqlclient
 lanza `ImproperlyConfigured`, y también un `binary_prefix` verdadero, que asyncmy acepta pero ignora. Los valores
 se decodifican igual que con mysqlclient (`TIME` como `datetime.time`, las fechas cero como `None`).
+
+**Tiempos límite de inicio de sesión.** `OPTIONS["connect_timeout"]` (segundos, 10 por defecto) limita cada conexión que abre
+`setup()` -la primera conexión de sondeo y cada una de las `min_size`, de una en una- y la apertura que desencadena la primera
+consulta de un proceso sin `setup()`. Cubre la conexión TCP y el handshake TLS, el saludo del servidor, el inicio de sesión,
+las consultas de sesión de asyncmy (`sql_mode`, `init_command`, autocommit) y la consulta `mysql_server_data` del sondeo.
+Cuando vence, el inicio de sesión lanza `django.db.OperationalError`: número 2013 con un mensaje
+`Lost connection to MySQL server ...` si se estanca el saludo, el inicio de sesión o una consulta, como hace la
+conexión de Django con un servidor que acepta y nunca responde, y número 2003 (`Can't connect to MySQL server ...`)
+cuando vence primero el plazo TCP o TLS del propio asyncmy. No cuenta
+el tiempo de una función `ASYNCOPATION["password"]`; lo limita el `timeout` del pool (una llamada de
+`OPTIONS["password_creator"]` sí cuenta). A diferencia del `connect_timeout` de Django, el límite también cubre
+`init_command` y la consulta del sondeo: un `init_command` más lento que él ahora falla donde Django lo espera. Las consultas
+posteriores a `setup()` no las limita `connect_timeout`; usa límites del servidor (`max_statement_time`,
+`max_execution_time`, tiempos de espera de bloqueo) o `OPTIONS["read_timeout"]`, que limita cada respuesta del servidor.
 
 **TLS:** asyncmy usa TLS solo si `OPTIONS` tiene `ssl`; mysqlclient lo usa siempre que el servidor lo ofrece. Entre hosts distintos, define
 `"OPTIONS": {"ssl": {"ca": "/path/to/ca.pem"}}`, que ambos drivers aceptan. asyncmy verifica entonces el certificado y el nombre

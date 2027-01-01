@@ -36,6 +36,20 @@
 raises `ImproperlyConfigured`, and so does a true `binary_prefix`, which asyncmy accepts but ignores. Values
 decode as they do with mysqlclient (`TIME` as `datetime.time`, zero dates as `None`).
 
+**Login timeouts.** `OPTIONS["connect_timeout"]` (seconds, 10 by default) limits each connection that `setup()`
+opens - the first probe connection and each of the `min_size` connections, one at a time - and the open that the
+first query of a process without `setup()` triggers. It covers the TCP connection and TLS handshake, the server's
+greeting, the login, asyncmy's session queries (`sql_mode`, `init_command`, autocommit) and the probe's
+`mysql_server_data` query. When it expires the login raises `django.db.OperationalError`: number 2013 with a
+`Lost connection to MySQL server ...` message for a stalled greeting, login or query, as Django's connection does
+for a server that accepts and never answers, and number 2003 (`Can't connect to MySQL server ...`) when asyncmy's
+own TCP or TLS deadline fires first. The time of an `ASYNCOPATION["password"]` function is not counted; the pool's
+`timeout` limits it (an `OPTIONS["password_creator"]` call is counted). Unlike Django's `connect_timeout`, the
+limit also covers `init_command` and the probe query: a slow `init_command` longer than it now fails where Django
+waits for it. Queries after `setup()` are not limited by `connect_timeout`; use server-side limits
+(`max_statement_time`, `max_execution_time`, lock timeouts) or `OPTIONS["read_timeout"]`, which limits every answer
+of the server.
+
 **TLS:** asyncmy uses TLS only if `OPTIONS` has `ssl`; mysqlclient uses it whenever the server offers it. Between hosts, set
 `"OPTIONS": {"ssl": {"ca": "/path/to/ca.pem"}}`, which both drivers accept. asyncmy then verifies the certificate and the host
 name. This does not work with the certificate that MySQL generates for itself: Python 3.13 and later refuse it even with its

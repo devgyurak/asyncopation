@@ -422,7 +422,18 @@ under a statement of another task; only `rolled_back()` needs it:
   requires a `str` result that fits in `latin1` on MySQL/MariaDB, and carries an exception in the private
   `PasswordCallError` so a driver library cannot translate it (`asyncmy` turns `OSError` into
   `OperationalError(2003)`, for example); each driver raises the function's own error object, which
-  `is_disconnect()` recognises as no lost connection. On PostgreSQL the pool worker calls the function;
+  `is_disconnect()` recognises as no lost connection. On MySQL/MariaDB a login deadline
+  (`OPTIONS["connect_timeout"]`, default 10 s) bounds each probe and `min_size` connection in `open()` from
+  TCP and TLS through the greeting, login, session setup queries and the probe `SELECT`; it also covers
+  `init_command`, an intended difference from Django, whose `connect_timeout` stops after the handshake.
+  A fresh adapter around the `ASYNCOPATION["password"]` function is used for each login attempt and pauses
+  that deadline during the call (the pool `timeout` still limits it; an `OPTIONS["password_creator"]` call is
+  counted); the pool keeps the original function for later borrows. Outer-deadline expiry raises Django's
+  `OperationalError(2013)` with a `Lost connection to MySQL server` message, maps through an asyncmy error so
+  `is_disconnect()` is true, and clears the library frames of the timeout and the cancellation behind it;
+  asyncmy's own TCP/TLS timeout (2003) and a caller's cancellation or enclosing `asyncio.timeout` propagate
+  unchanged. A failed or cancelled attempt closes the pool and its connections and leaves the driver
+  retryable. On PostgreSQL the pool worker calls the function;
   the last error is kept without frames as the cause of the `PoolTimeout` a timed-out borrow maps to
   `OperationalError`, and is cleared by the next success, `close()`, and a failed or cancelled startup
   (which forgets before cleanup, closes despite cancellation, and captures the active call's timeout as the
@@ -501,7 +512,11 @@ under a statement of another task; only `rolled_back()` needs it:
   `OPTIONS`, because Django's MySQL backend forwards every `OPTIONS` key to `MySQLdb.connect`
   (ADR-0001 Decision 8). `open()` also runs Django's `mysql_server_data` `SELECT` once on its
   first direct connection and exposes the frozen `MySQLServerData` through the optional
-  `SupportsServerData` protocol (ADR-0003 Decision 2).
+  `SupportsServerData` protocol (ADR-0003 Decision 2). Each connection attempt of `open()` (the probe
+  and each of the `min_size` connections, the latter connected directly by the driver under one deadline
+  each and appended to `Pool._free`, with `Pool._minsize` set to `min_size`) has its own
+  `OPTIONS["connect_timeout"]` deadline, raised by the `asyncio.timeout` of the caller's task; failure or
+  cancellation closes what was opened through `_close_pool()`.
 - **Oracle** (`drivers/oracle`, python-oracledb in Thin mode, [ADR-0024](adr/0024-oracle-driver.md); the integration
   and the E2E tests run on Oracle 23 for every pull request and on 21 every night, #157). `_django/oracle_params.py` holds Django's own cursor class, which prepares statements and parameters and sends nothing;
   `cursor.py` puts it around a cursor of an `AsyncConnection` and fetches LOB columns with their rows, as text and bytes. `session.py` is one

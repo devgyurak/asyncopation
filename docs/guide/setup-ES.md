@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=6ba1efb00ea5 -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=06d3350e0a20 -->
 # Puesta en marcha
 
 ## Instalación
@@ -179,7 +179,9 @@ que la función lanza mientras la tarea en sí no está cancelada se lanza como 
 `CancelledError` como causa (en el arranque o el préstamo de un pool de PostgreSQL, como causa del `PoolTimeout`),
 así que no cancela al llamador. Al revés, una función que captura una cancelación y devuelve una contraseña no la
 anula: la llamada ha vencido, o su llamador está cancelado, de todos modos. Cerrar un pool cancela las
-llamadas en curso. Con `kill_on_cancel`, un intento tiene 5 segundos, incluida la llamada; si falla, solo queda en el log. El error guardado
+llamadas en curso. Con `kill_on_cancel`, un intento tiene 5 segundos, incluida la llamada; si falla, solo queda en el log. En MySQL y MariaDB el
+límite de inicio de sesión `OPTIONS["connect_timeout"]` de `setup()` y de la primera consulta no cuenta el tiempo de la función
+([MySQL](mysql-ES.md#driver-y-opciones)); el `timeout` del pool de arriba sí. El error guardado
 para PostgreSQL se borra con el siguiente éxito y con `close()`.
 
 En MySQL y MariaDB la contraseña devuelta debe caber en `latin1`: cualquier otro texto lanza un `ValueError`

@@ -12,7 +12,7 @@ from django.db import IntegrityError, OperationalError, ProgrammingError
 
 from asyncopation._django.mysql import CODES_FOR_INTEGRITYERROR
 from asyncopation.drivers import passwords
-from asyncopation.drivers.errors import map_exception, raise_as
+from asyncopation.drivers.errors import clear_library_frames, map_exception, raise_as
 
 # 1053 server shutdown, 2006 server has gone away, 2013 lost connection during query, 2055 lost
 # connection (with the address), 1927 connection killed (MariaDB), 3169 session terminated by a
@@ -52,6 +52,28 @@ class _DrainAbandoned(OperationalError):
     a body error failed without a server error (the connection was lost or its protocol state is
     unknown) or the server ended it with an error other than the statement time limit or KILL QUERY
     (``_STATEMENT_ONLY_ERRORS``; Decision 5 (d))."""
+
+
+def raise_login_timeout(exc: BaseException, limit: float, alias: str) -> NoReturn:
+    """Raise the timeout of one MySQL/MariaDB login in ``open()`` (probe or ``min_size`` fill).
+
+    Clears the library frames of the timeout and of the cancellation behind it (``auth.py`` holds
+    the password), drops its references, and maps to Django's ``OperationalError(2013, ...)``
+    with asyncmy's lost-connection error as its cause (a disconnect for ``is_disconnect``).
+    """
+    try:
+        clear_library_frames(exc, "asyncmy")
+        raw = asyncmy.errors.OperationalError(
+            2013,
+            f"Lost connection to MySQL server during login for {alias!r} "
+            f"(connect_timeout of {limit:g} seconds expired)",
+        )
+        try:
+            raise_translated(raw)
+        finally:
+            del raw
+    finally:
+        del exc
 
 
 def django_error(exc: BaseException) -> Exception | None:

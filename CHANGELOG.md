@@ -4,6 +4,12 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Fixed
+- **MySQL and MariaDB: `setup()`, `LifespanApp` startup and the first query of a process that did not call `setup()` no longer wait forever for a server that accepts the connection and then stops answering.** `OPTIONS["connect_timeout"]` (10 seconds by default) now limits each connection that `open()` makes, one at a time: the first probe connection and each connection of `min_size`, from TCP and TLS through the greeting, the login, asyncmy's `sql_mode`, `init_command` and autocommit queries, and the probe's `mysql_server_data` query. When it expires the call raises `django.db.OperationalError`: number 2013 with a `Lost connection to MySQL server ...` message for a stalled greeting, login or query (as Django's connection does for a silent server), and number 2003 when asyncmy's own TCP or TLS deadline fires first. The time of an `ASYNCOPATION["password"]` function is not counted and stays limited by the pool's `timeout`. A failure or cancellation closes every connection it opened, and a later `setup()` works (#177).
+
+### Changed
+- **MySQL and MariaDB: `OPTIONS["connect_timeout"]` also covers `init_command` and the probe query of `setup()` (and of the first query).** A slow `init_command` or probe query that takes longer than `connect_timeout` now fails with `OperationalError` 2013, where Django's `connect_timeout` does not cover them; queries after `setup()` are not limited by it. Use server-side limits or `OPTIONS["read_timeout"]` for those. An `OPTIONS["password_creator"]` call is counted, unlike `ASYNCOPATION["password"]` (#177).
+
 ## [0.2.0] - 2026-12-31
 
 **Oracle, sessions and logins without a thread, tests that roll back, and database passwords that change.** Update also for the fix under Security. Read the entry under Breaking first if your project has an Oracle database.

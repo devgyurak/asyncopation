@@ -348,7 +348,7 @@ mobile-starlight-toc .toggle {
 }
 
 #starlight__search input:focus-visible {
-  outline: 0;
+  outline-offset: 0;
 }
 
 /* The current page in the menu: the late beat of the logo */

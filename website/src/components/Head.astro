@@ -32,7 +32,7 @@ const about = {
 
 <Default />
 {/* What does nothing without a script. */}
-<noscript><style is:inline>theme-select, site-search, starlight-lang-select, [data-copy], [data-replay], .expressive-code .copy { display: none !important; }</style></noscript>
+<noscript><style is:inline>theme-select, site-search, starlight-lang-select, [data-search], [data-copy], [data-replay], .expressive-code .copy { display: none !important; }</style></noscript>
 {[sans, mono].map((href) => <link rel="preload" {href} as="font" type="font/woff2" crossorigin />)}
 <link rel="icon" href="/favicon.ico" sizes="32x32" />
 <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -42,7 +42,16 @@ const about = {
 <meta property="og:image:alt" content="Asyncopation: truly asynchronous execution for the Django ORM" />
 <meta name="twitter:image" content={share} />
 <link rel="manifest" href="/site.webmanifest" />
-<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)" />
-<meta name="theme-color" content="#17171F" media="(prefers-color-scheme: dark)" />
+{/* The colour of the browser around the page follows the theme of the page, which is dark without a script. */}
+<meta name="theme-color" content="#17171F" />
+<script is:inline>
+  {
+    const root = document.documentElement;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    const follow = () => (meta.content = root.dataset.theme === 'light' ? '#FFFFFF' : '#17171F');
+    new MutationObserver(follow).observe(root, { attributeFilter: ['data-theme'] });
+    follow();
+  }
+</script>
 {home && <script is:inline type="application/ld+json" set:html={JSON.stringify(about).replaceAll('<', '\\u003c')} />}
 {korean && [regular, semibold].map((href) => <link rel="stylesheet" href={href} />)}

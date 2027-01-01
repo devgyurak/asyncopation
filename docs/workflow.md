@@ -190,7 +190,8 @@ copy of the workflow, so without the ruleset whoever can push a tag could tag a 
 `website/scripts/content.mjs` makes the pages from them when the site is built, and git ignores what it writes. The few
 texts that are in none of them, such as the descriptions for search engines, are in `website/texts/site.md` and its
 translations. The build fails on a link or an anchor that leads nowhere, on inline code that is not shown exactly as it is written, on a README whose form the landing page cannot
-read, and on a new guide that has no description there or no place in the menu (`website/astro.config.mjs`).
+read, on a new guide that has no description there or no place in the menu (`website/astro.config.mjs`), on a CHANGELOG
+section whose heading is not `## [X.Y.Z] - YYYY-MM-DD`, and on a tag that has no section.
 
 **Look at it.** `make website`, then `make website-dev` for http://localhost:4321. Search works only in the built site:
 `cd website && npm run preview`.

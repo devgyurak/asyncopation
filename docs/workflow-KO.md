@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/workflow.md source-sha256=d12c1bb0e326 -->
+<!-- i18n: source=docs/workflow.md source-sha256=1f440bde4bf9 -->
 # 에이전트 개발 워크플로
 
 원문(영어): [workflow.md](workflow.md)
@@ -185,7 +185,8 @@ README만 보여준다), 빌드하고, wheel을 세 드라이버와 함께 한 �
 `website/scripts/content.mjs`가 여기서 페이지를 만들고, 만들어진 파일은 git이 무시한다. 검색 엔진용 설명처럼 이
 문서들에 없는 몇 가지 문구는 `website/texts/site.md`와 그 번역에 있다. 링크나 앵커가 가리키는 곳이 없을 때, 문장 속 코드가 적힌 그대로 나오지 않을 때, 첫
 화면이 읽을 수 없는 형태로 README가 바뀌었을 때, 새 가이드의 설명이 이 파일에 없거나 메뉴
-(`website/astro.config.mjs`)에 자리가 없을 때 빌드가 실패한다.
+(`website/astro.config.mjs`)에 자리가 없을 때, CHANGELOG의 버전 제목이 `## [X.Y.Z] - YYYY-MM-DD` 형식이
+아닐 때, 태그의 버전에 해당하는 섹션이 없을 때 빌드가 실패한다.
 
 **확인.** `make website`를 실행한 뒤 `make website-dev`로 http://localhost:4321 을 연다. 검색은 빌드한 사이트에서만
 된다: `cd website && npm run preview`.

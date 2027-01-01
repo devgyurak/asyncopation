@@ -10,7 +10,7 @@ const pages = [
 
 <div class="missing not-content">
   <h1 id="_top" data-page-title>There is no page at this address</h1>
-  <p>The link may be old, or the address has a typing error. The search above looks through the whole guide.</p>
+  <p>The link may be old, or the address has a typing error. <span data-search>The search above looks through the whole guide.</span></p>
   <ul>
     {pages.map(([href, lang, text]) => <li><a {href} {lang}>{text}</a></li>)}
   </ul>

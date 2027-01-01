@@ -1,4 +1,4 @@
-<!-- i18n: source=website/texts/site.md source-sha256=e37fb970809f -->
+<!-- i18n: source=website/texts/site.md source-sha256=001c11951f4d -->
 # Textos del sitio web
 
 Lo que dicen las páginas del sitio web además de los documentos del repositorio. `scripts/content.mjs` lo lee: un texto por línea y los mismos nombres en cada idioma.
@@ -67,6 +67,10 @@ Lo que dicen las páginas del sitio web además de los documentos del repositori
 - `search.observing`: Observa cada consulta de tu código Django asíncrono: observadores para consultas lentas y métricas, e interceptores que se ejecutan alrededor de cada una.
 - `search.testing`: Prueba código Django asíncrono con Asyncopation: RollbackTestCase revierte cada prueba, se cuentan consultas y las capas superiores no necesitan base de datos.
 - `search.reference`: Todos los nombres públicos y ajustes de Asyncopation: aq, AsyncObjects, afetch, async_atomic, observe, las utilidades de pruebas y las opciones de DATABASES.
+
+## Cuadros de aviso
+
+- `box.important`: Importante
 
 ## Starlight
 

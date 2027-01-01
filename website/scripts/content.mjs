@@ -43,15 +43,15 @@ function write(path, text) {
 
 // -- the texts of the site itself -------------------------------------------------------------------------------
 
-/** website/texts/site.md and its translations: language -> part (`landing`, `menu`, `search`, `starlight`) -> name -> text. */
+/** website/texts/site.md and its translations: language -> part (`landing`, `menu`, `search`, `box`, `starlight`) -> name -> text. */
 const TEXTS = {};
 for (const [language, suffix] of Object.entries(LANGUAGES)) {
-  const parts = { landing: {}, menu: {}, search: {}, starlight: {} };
+  const parts = { landing: {}, menu: {}, search: {}, box: {}, starlight: {} };
   for (const [, part, name, text] of readFileSync(join(SITE, `texts/site${suffix}.md`), 'utf8').matchAll(/^- `([a-z]+)\.([^`]+)`: (.+)$/gm)) {
     parts[part][name] = text;
   }
   TEXTS[language] = parts;
-  const names = ({ landing, menu, search, starlight }) => [landing, menu, search, starlight].map((part) => Object.keys(part).join()).join('|');
+  const names = (all) => Object.values(all).map((part) => Object.keys(part).join()).join('|');
   if (names(parts) !== names(TEXTS.en)) problems.push(`website/texts/site${suffix}.md does not have the names of site.md, in the same order`);
 }
 
@@ -144,14 +144,15 @@ function unbroken(text) {
   return text;
 }
 
-/** GitHub's alert boxes as Starlight's asides. */
-function asides(text) {
+/** GitHub's alert boxes as Starlight's asides. Starlight has no "Important", so that box says it in its title. */
+function asides(text, language) {
   for (const { type, position } of parse(text).children.reverse()) {
     const box = text.slice(position.start.offset, position.end.offset);
     const [first, kind] = box.match(/^> \[!([A-Z]+)\]\n/) ?? [];
     if (type !== 'blockquote' || !ASIDES[kind]) continue;
     const body = box.slice(first.length).replace(/^> ?/gm, '');
-    text = `${text.slice(0, position.start.offset)}:::${ASIDES[kind]}\n${body}\n:::${text.slice(position.end.offset)}`;
+    const title = kind === 'IMPORTANT' ? `[${TEXTS[language].box.important}]` : '';
+    text = `${text.slice(0, position.start.offset)}:::${ASIDES[kind]}${title}\n${body}\n:::${text.slice(position.end.offset)}`;
   }
   return text;
 }
@@ -192,7 +193,7 @@ function writeGuides() {
         description,
         editUrl: `${REPOSITORY}/edit/develop/${path}`,
       };
-      write(join(PAGES, language === 'en' ? '' : language, `${name}.md`), page(data, shell(files(asides(unbroken(relink(body, path)))))));
+      write(join(PAGES, language === 'en' ? '' : language, `${name}.md`), page(data, shell(files(asides(unbroken(relink(body, path)), language)))));
     }
   }
 }
@@ -220,15 +221,14 @@ const plain = (text) => text.replace(/[&<>]/g, (character) => `&#${character.cod
 function writeReleases() {
   const releases = [];
   for (const { heading, body } of sections()) {
-    const [, version, date] = heading.match(/^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})$/) ?? [];
-    if (!version) {
-      if (heading !== '## [Unreleased]') problems.push(`CHANGELOG.md: "${heading}" is not "## [X.Y.Z] - YYYY-MM-DD"`);
-      continue;
-    }
+    const [, version, candidate, date] = heading.match(/^## \[(\d+\.\d+\.\d+)((?:a|b|rc)\d+)?\] - (\d{4}-\d{2}-\d{2})$/) ?? [];
+    if (!version && heading !== '## [Unreleased]') problems.push(`CHANGELOG.md: "${heading}" is not "## [X.Y.Z] - YYYY-MM-DD"`);
+    // The site shows final versions only, as website.yml publishes them.
+    if (!version || candidate) continue;
     const links = `${date} · [GitHub](${REPOSITORY}/releases/tag/v${version}) · [PyPI](${PYPI}/${version}/)`;
     const description = summary(parse(body));
     const data = { title: version, description, slug: `releases/${version}`, editUrl: false };
-    write(join(PAGES, 'releases', `${version}.md`), page(data, `${links}\n\n${shell(files(asides(unbroken(relink(body, 'CHANGELOG.md')))))}`));
+    write(join(PAGES, 'releases', `${version}.md`), page(data, `${links}\n\n${shell(files(asides(unbroken(relink(body, 'CHANGELOG.md')), 'en')))}`));
     code[`/releases/${version}/`] = codeOf(body);
     releases.push({ version, date, description });
   }

@@ -67,6 +67,10 @@ What the pages of the website say beside the documents of the repository. `scrip
 - `search.testing`: Test async Django code that uses Asyncopation: RollbackTestCase undoes each test, queries can be counted, and upper layers need no database.
 - `search.reference`: Every public name and setting of Asyncopation: aq, AsyncObjects, afetch, async_atomic, observe, the testing helpers, and the options in DATABASES.
 
+## Alert boxes
+
+- `box.important`: Important
+
 ## Starlight
 
 - `starlight.i18n.untranslatedContent`: The release notes are in English only.

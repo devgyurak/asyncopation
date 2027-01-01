@@ -1,4 +1,4 @@
-<!-- i18n: source=website/texts/site.md source-sha256=e37fb970809f -->
+<!-- i18n: source=website/texts/site.md source-sha256=001c11951f4d -->
 # 웹사이트 문구
 
 저장소 문서에 없는 웹사이트 문구. `scripts/content.mjs`가 읽는다. 한 줄에 문구 하나이고, 이름은 모든 언어에서 같다.
@@ -67,6 +67,10 @@
 - `search.observing`: async Django 코드의 모든 쿼리를 관찰한다. 느린 쿼리 로그와 메트릭을 위한 옵서버, 쿼리마다 앞뒤로 실행되는 인터셉터.
 - `search.testing`: Asyncopation을 쓰는 async Django 코드를 테스트한다. 테스트마다 롤백하는 RollbackTestCase, 쿼리 수 세기, 데이터베이스 없는 상위 계층 테스트.
 - `search.reference`: Asyncopation의 공개 이름과 설정 전부. aq, AsyncObjects, afetch, async_atomic, observe, 테스트 도구, DATABASES의 옵션.
+
+## 알림 상자
+
+- `box.important`: 중요
 
 ## Starlight
 

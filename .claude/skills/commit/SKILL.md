@@ -116,7 +116,8 @@ Consequences for agents: never push to `main` or `develop`; push a work branch a
 ## Releases and versions
 
 Versions are **git tags** (`vX.Y.Z`) created on `main` after a `develop` -> `main` merge. Pushing
-a tag runs `.github/workflows/release.yml`, which publishes it. Do not bump `version` in
+a tag runs `.github/workflows/release.yml`, which publishes it and then starts `website.yml` for the website
+(`docs/workflow.md` section 9). Do not bump `version` in
 `pyproject.toml` by hand; the workflow derives it from the tag. Tags are created by the
 maintainer only. Versioning policy, CHANGELOG process and steps: `docs/workflow.md` section 8.
 

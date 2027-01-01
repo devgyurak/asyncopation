@@ -37,6 +37,8 @@ sidebar.at(-1).items.push({ slug: 'releases', ...label('landing', 'releases') })
 export default defineConfig({
   site: address,
   trailingSlash: 'always',
+  // The text as it is written: with typographic dashes and quotes, `--parallel` in our own <code> became `–parallel`.
+  markdown: { smartypants: false },
   integrations: [
     // As Starlight adds it, but without the release notes, which are English, at the addresses of other languages.
     sitemap({
@@ -72,6 +74,7 @@ export default defineConfig({
         Header: './src/components/Header.astro',
         Hero: './src/components/Hero.astro',
         Footer: './src/components/Footer.astro',
+        LanguageSelect: './src/components/LanguageSelect.astro',
         ThemeProvider: './src/components/ThemeProvider.astro',
         ThemeSelect: './src/components/ThemeSelect.astro',
       },

@@ -62,16 +62,30 @@ const guides = readdirSync(join(ROOT, 'docs/guide'))
 
 const prefix = (language) => (language === 'en' ? '/' : `/${language}/`);
 
+/** The anchors that GitHub gives to the headings of a document. */
+function anchorsOf(path) {
+  const slugger = new GithubSlugger();
+  const anchors = new Set();
+  visit(parse(read(path)), 'heading', (node) => void anchors.add(slugger.slug(toString(node))));
+  return anchors;
+}
+
+/** Address -> the inline code of the page: scripts/check-site.mjs looks for it, character by character. */
+const code = {};
+const codeOf = (text) => {
+  const values = new Set();
+  visit(parse(text), 'inlineCode', ({ value }) => void values.add(value));
+  return [...values];
+};
+
 /** Repository path of every guide -> its address and the anchors it has. */
 const pages = new Map();
 for (const name of guides) {
   for (const [language, suffix] of Object.entries(LANGUAGES)) {
     const path = `docs/guide/${name}${suffix}.md`;
     if (!existsSync(join(ROOT, path))) continue;
-    const slugger = new GithubSlugger();
-    const anchors = new Set();
-    visit(parse(read(path)), 'heading', (node) => void anchors.add(slugger.slug(toString(node))));
-    pages.set(path, { url: `${prefix(language)}${name}/`, anchors });
+    pages.set(path, { url: `${prefix(language)}${name}/`, anchors: anchorsOf(path) });
+    code[`${prefix(language)}${name}/`] = codeOf(read(path));
   }
 }
 
@@ -89,6 +103,7 @@ function target(url, source) {
     return file ? `${page.url}${hash}` : hash;
   }
   if (!existsSync(join(ROOT, path))) problems.push(`${source}: no file for ${url}`);
+  else if (anchor && path.endsWith('.md') && !anchorsOf(path).has(decodeURIComponent(anchor))) problems.push(`${source}: no heading for ${url}`);
   return `${REPOSITORY}/blob/${REF}/${path}${hash}`;
 }
 
@@ -108,6 +123,10 @@ function relink(text, source) {
 
 /** Shell commands without the drawing of a terminal window around them. */
 const shell = (text) => text.replace(/^( *```)bash$/gm, '$1bash frame="none"');
+
+/** A file name in the first line becomes the title of a block. A block with a second file keeps both lines instead. */
+const files = (text) =>
+  text.replace(/^```python\n([\s\S]*?)^```$/gm, (block) => (block.match(/^# [\w./]+\.py\b.*$/gm)?.length > 1 ? block.replace('python', 'python frame="none"') : block));
 
 /** Short code with a hyphen or a space stays on one line: `--parallel` must not become `-` and `-parallel`. */
 function unbroken(text) {
@@ -167,7 +186,7 @@ function writeGuides() {
         description,
         editUrl: `${REPOSITORY}/edit/develop/${path}`,
       };
-      write(join(PAGES, language === 'en' ? '' : language, `${name}.md`), page(data, shell(asides(unbroken(relink(body, path))))));
+      write(join(PAGES, language === 'en' ? '' : language, `${name}.md`), page(data, shell(files(asides(unbroken(relink(body, path)))))));
     }
   }
 }
@@ -182,7 +201,8 @@ function writeReleases() {
     const links = `${date} · [GitHub](${REPOSITORY}/releases/tag/v${version}) · [PyPI](${PYPI}/${version}/)`;
     const description = summary(parse(body));
     const data = { title: version, description, slug: `releases/${version}`, editUrl: false };
-    write(join(PAGES, 'releases', `${version}.md`), page(data, `${links}\n\n${shell(unbroken(relink(body, 'CHANGELOG.md')))}`));
+    write(join(PAGES, 'releases', `${version}.md`), page(data, `${links}\n\n${shell(files(asides(unbroken(relink(body, 'CHANGELOG.md')))))}`));
+    code[`/releases/${version}/`] = codeOf(body);
     releases.push({ version, date, description });
   }
   for (const [language, { landing, search }] of Object.entries(TEXTS)) {
@@ -303,6 +323,7 @@ copyBranding();
 writeIndexes();
 for (const [language, { starlight }] of Object.entries(TEXTS)) write(join(INTERFACE, `${LOCALES[language]}.json`), JSON.stringify(starlight, null, 2));
 write(join(GENERATED, 'texts.json'), JSON.stringify(TEXTS, null, 2));
+write(join(GENERATED, 'code.json'), JSON.stringify(code, null, 2));
 write(join(GENERATED, 'site.json'), JSON.stringify({ ref: REF, repository: REPOSITORY, pypi: PYPI, guides, releases }, null, 2));
 
 if (problems.length) {

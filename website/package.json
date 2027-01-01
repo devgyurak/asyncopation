@@ -8,7 +8,7 @@
   "scripts": {
     "content": "node scripts/content.mjs",
     "dev": "npm run content && astro dev",
-    "build": "npm run content && astro build --force && node scripts/check-links.mjs",
+    "build": "npm run content && astro build --force && node scripts/check-site.mjs",
     "preview": "astro preview",
     "deploy": "wrangler deploy"
   },

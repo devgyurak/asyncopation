@@ -203,6 +203,7 @@ make test-e2e               # boots uvicorn on the harness site and the API fram
 make bench-micro            # in-process micro-benchmarks
 make bench                  # k6 load test: WSGI vs ASGI core vs Asyncopation
 make bench-external-wait    # connections while requests wait for another service (PostgreSQL)
+make website                # the website from the guide, with its links checked (needs node)
 make help                   # everything else
 ```
 

@@ -1,4 +1,4 @@
-<!-- i18n: source=website/texts/site.md source-sha256=78eacb9519dc -->
+<!-- i18n: source=website/texts/site.md source-sha256=2117a701afe4 -->
 # Textos del sitio web
 
 Lo que dicen las páginas del sitio web además de los documentos del repositorio. `scripts/content.mjs` lo lee: un texto por línea y los mismos nombres en cada idioma.
@@ -48,6 +48,7 @@ Lo que dicen las páginas del sitio web además de los documentos del repositori
 
 ## Buscadores
 
+- `search.name`: Asyncopation para Django
 - `search.home.title`: Asyncopation: ejecución asíncrona real para el ORM de Django
 - `search.home`: Django sigue construyendo el SQL. Asyncopation solo lo ejecuta de forma asíncrona en PostgreSQL, MySQL, MariaDB y Oracle. Sin hilos, solo el event loop.
 - `search.releases`: Todas las versiones de Asyncopation, la capa de ejecución asíncrona para el ORM de Django: novedades, correcciones, seguridad y cambios incompatibles.

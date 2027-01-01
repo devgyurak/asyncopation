@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/workflow.md source-sha256=b188b293be39 -->
+<!-- i18n: source=docs/workflow.md source-sha256=31e468621f2a -->
 # 에이전트 개발 워크플로
 
 원문(영어): [workflow.md](workflow.md)
@@ -107,7 +107,7 @@ bypass 머지도 검사된다. 그중 `proxy` 잡(PgBouncer와 ProxySQL 뒤에�
 | 업스트림 drift | `tests/unit/django_drift` (ledger, asgiref 핀) | `make test-unit`, CI; `django-main` canary job이 `django_pin` 테스트를 제외하고 이를 `tests/unit/compile`(mysqlclient 설치, `ASYNCOPATION_REQUIRE_MYSQLDB=1`; `ci.yml`의 step `django-drift` / `integration-drift`는 `test_pin_marker.py`가 id로 찾아 `name`을 제외하고 통째로 비교)과 함께 실행하고, 나머지 `tests/unit`과 `tests/integration`도 Django main에서 실행 |
 | E2E | uvicorn + httpx | `make test-e2e`, CI (PostgreSQL, MySQL, MariaDB, Oracle 23을 각각 Python 3.13과 3.15로; Oracle 21은 매일 밤) |
 | 보안 | Trivy: `uv.lock`과 `website/package-lock.json`의 알려진 취약점, Dockerfile 실수, 비밀 값 (HIGH와 CRITICAL이면 실패; `trivy.yaml`) | `make trivy`, CI (`trivy.yml`: 모든 PR과 푸시, `develop`은 매주) |
-| 웹사이트 | 모든 페이지, 문구, 링크를 갖춰 빌드되는지. `website/`, `docs/guide`, `branding/`, README, CHANGELOG가 바뀔 때 | `make website`, CI (`website.yml`, 9절) |
+| 웹사이트 | 모든 페이지, 문구, 링크를 갖춰 빌드되는지. `website/`, `docs/`, `branding/`, README, CHANGELOG가 바뀔 때 | `make website`, CI (`website.yml`, 9절) |
 | 성능 | micro + k6 하네스 | `make bench-micro` / `make bench`, CI (수동 / 야간) |
 | 브랜치 흐름 | GitHub 설정과 ruleset + `branch-policy.yml` + `pr-target.yml` + `CODEOWNERS` | 모든 푸시, PR, 태그 |
 
@@ -183,7 +183,7 @@ README만 보여준다), 빌드하고, wheel을 세 드라이버와 함께 한 �
 
 **원본.** 원본은 지금처럼 `docs/guide`, `CHANGELOG.md`, README, `branding/`뿐이다. 사이트를 빌드할 때
 `website/scripts/content.mjs`가 여기서 페이지를 만들고, 만들어진 파일은 git이 무시한다. 검색 엔진용 설명처럼 이
-문서들에 없는 몇 가지 문구는 `website/texts/site.md`와 그 번역에 있다. 링크나 앵커가 가리키는 곳이 없을 때, 첫
+문서들에 없는 몇 가지 문구는 `website/texts/site.md`와 그 번역에 있다. 링크나 앵커가 가리키는 곳이 없을 때, 문장 속 코드가 적힌 그대로 나오지 않을 때, 첫
 화면이 읽을 수 없는 형태로 README가 바뀌었을 때, 새 가이드의 설명이 이 파일에 없거나 메뉴
 (`website/astro.config.mjs`)에 자리가 없을 때 빌드가 실패한다.
 

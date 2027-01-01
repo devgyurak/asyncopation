@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=c1bc03a8c558 -->
+<!-- i18n: source=README.md source-sha256=17e50d36a17a -->
 <div align="center">
 
 <p>
@@ -204,6 +204,7 @@ make test-e2e               # inicia uvicorn con el sitio del harness y los ejem
 make bench-micro            # micro-benchmarks dentro del proceso
 make bench                  # prueba de carga con k6: WSGI vs. ASGI con Django asíncrono vs. Asyncopation
 make bench-external-wait    # conexiones mientras las solicitudes esperan a otro servicio (PostgreSQL)
+make website                # el sitio web a partir de la guía, con sus enlaces comprobados (necesita node)
 make help                   # todo lo demás
 ```
 

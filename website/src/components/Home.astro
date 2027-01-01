@@ -72,7 +72,7 @@ const changed = [2, 3, 6, 10, 11, 12];
           }
         </fieldset>
         <div class="command">
-          <code translate="no">pip install <span class="package">"django-asyncopation[<span data-extra>postgresql</span>]"</span></code>
+          <code translate="no">pip install <span class="package">"django-asyncopation[{databases.map(({ extra }) => <span data-extra={extra}>{extra}</span>)}]"</span></code>
           <button type="button" data-copy data-copied={t.copied}>{t.copy}</button>
         </div>
         <p class="actions">
@@ -136,22 +136,27 @@ const changed = [2, 3, 6, 10, 11, 12];
 </div>
 
 <script>
-  const extra = document.querySelector('[data-extra]')!;
-  document.querySelectorAll<HTMLInputElement>('input[name="install"]').forEach((input) => {
-    if (input.checked) extra.textContent = input.value;
-    input.addEventListener('change', () => (extra.textContent = input.value));
-  });
-
   const button = document.querySelector<HTMLButtonElement>('[data-copy]')!;
   const label = button.textContent;
   button.addEventListener('click', async () => {
-    await navigator.clipboard.writeText(extra.parentElement!.textContent!);
+    await navigator.clipboard.writeText(button.parentElement!.querySelector('code')!.innerText.trim());
     button.textContent = button.dataset.copied!;
     setTimeout(() => (button.textContent = label), 1600);
   });
 </script>
 
 <style>
+  /* The choice of the database works without a script. */
+  .install [data-extra] {
+    display: none;
+  }
+
+  .install:has([value='postgresql']:checked) [data-extra='postgresql'],
+  .install:has([value='mysql']:checked) [data-extra='mysql'],
+  .install:has([value='oracle']:checked) [data-extra='oracle'] {
+    display: inline;
+  }
+
   .home {
     color: var(--sl-color-gray-2);
     font-size: 1.0625rem;

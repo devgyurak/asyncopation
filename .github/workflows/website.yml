@@ -8,7 +8,8 @@ on:
   pull_request:
     paths:
       - "website/**"
-      - "docs/guide/**"
+      - "docs/**"  # the guide, and the documents it links to
+      - "examples/api_frameworks/README.md"
       - "CHANGELOG.md"
       - "README*.md"
       - "branding/**"

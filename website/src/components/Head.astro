@@ -31,6 +31,8 @@ const about = {
 ---
 
 <Default />
+{/* What does nothing without a script. */}
+<noscript><style is:inline>theme-select, site-search, starlight-lang-select, [data-copy], [data-replay], .expressive-code .copy { display: none !important; }</style></noscript>
 {[sans, mono].map((href) => <link rel="preload" {href} as="font" type="font/woff2" crossorigin />)}
 <link rel="icon" href="/favicon.ico" sizes="32x32" />
 <link rel="apple-touch-icon" href="/apple-touch-icon.png" />

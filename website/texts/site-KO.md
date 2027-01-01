@@ -1,4 +1,4 @@
-<!-- i18n: source=website/texts/site.md source-sha256=78eacb9519dc -->
+<!-- i18n: source=website/texts/site.md source-sha256=2117a701afe4 -->
 # 웹사이트 문구
 
 저장소 문서에 없는 웹사이트 문구. `scripts/content.mjs`가 읽는다. 한 줄에 문구 하나이고, 이름은 모든 언어에서 같다.
@@ -48,6 +48,7 @@
 
 ## 검색 엔진
 
+- `search.name`: Django용 Asyncopation
 - `search.home.title`: Asyncopation: Django ORM을 위한 진짜 비동기 실행 계층
 - `search.home`: SQL은 여전히 Django가 만든다. Asyncopation은 PostgreSQL, MySQL, MariaDB, Oracle에서 비동기로 실행만 한다. 스레드 없이, 이벤트 루프만으로.
 - `search.releases`: Django ORM의 비동기 실행 계층 Asyncopation의 전체 릴리스: 새 기능, 수정, 보안 안내, 호환되지 않는 변경. 영어로만 제공한다.

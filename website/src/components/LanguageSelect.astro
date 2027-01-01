@@ -1,0 +1,30 @@
+---
+import Default from '@astrojs/starlight/components/LanguageSelect.astro';
+
+// The page for a wrong address exists once, with links to the start of every language. Without a script the menu does
+// nothing (Head.astro hides it), so links take its place.
+const { entry, head } = Astro.locals.starlightRoute;
+const others = head.flatMap(({ attrs }) => (attrs?.rel === 'alternate' && attrs.hreflang !== 'x-default' ? [attrs] : []));
+---
+
+{
+  entry.id !== '404' && (
+    <>
+      <Default />
+      <noscript>
+        {others.map(({ href, hreflang }) => (
+          <a href={new URL(String(href)).pathname} hreflang={String(hreflang)}>
+            {String(hreflang).slice(0, 2).toUpperCase()}
+          </a>
+        ))}
+      </noscript>
+    </>
+  )
+}
+
+<style>
+  a {
+    padding-inline: 0.25rem;
+    color: inherit;
+  }
+</style>

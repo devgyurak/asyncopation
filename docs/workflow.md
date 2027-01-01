@@ -108,7 +108,7 @@ runs the integration suite on Oracle Database Free 23, in two halves (ADR-0024).
 | Upstream drift | `tests/unit/django_drift` (ledger, asgiref pin) | `make test-unit`, CI; the `django-main` canary job runs it (minus `django_pin` tests) together with `tests/unit/compile` (mysqlclient installed, `ASYNCOPATION_REQUIRE_MYSQLDB=1`; the steps `django-drift` / `integration-drift` in `ci.yml` are found by id and compared whole, except `name`, by `test_pin_marker.py`), the rest of `tests/unit` and `tests/integration` against Django main |
 | End to end | uvicorn + httpx | `make test-e2e`, CI (PostgreSQL, MySQL, MariaDB and Oracle 23, each on Python 3.13 and 3.15; Oracle 21 every night) |
 | Security | Trivy: known vulnerabilities in `uv.lock` and `website/package-lock.json`, Dockerfile mistakes, secrets (HIGH and CRITICAL fail; `trivy.yaml`) | `make trivy`, CI (`trivy.yml`: every PR and push, and `develop` weekly) |
-| Website | builds with every page, text and link, for changes to `website/`, `docs/guide`, `branding/`, the READMEs or the CHANGELOG | `make website`, CI (`website.yml`, section 9) |
+| Website | builds with every page, text and link, for changes to `website/`, `docs/`, `branding/`, the READMEs or the CHANGELOG | `make website`, CI (`website.yml`, section 9) |
 | Performance | micro + k6 harness | `make bench-micro` / `make bench`, CI (manual / nightly) |
 | Branch flow | GitHub settings and rulesets + `branch-policy.yml` + `pr-target.yml` + `CODEOWNERS` | every push, PR and tag |
 
@@ -189,7 +189,7 @@ copy of the workflow, so without the ruleset whoever can push a tag could tag a 
 **Sources.** `docs/guide`, `CHANGELOG.md`, the READMEs and `branding/` stay the only sources.
 `website/scripts/content.mjs` makes the pages from them when the site is built, and git ignores what it writes. The few
 texts that are in none of them, such as the descriptions for search engines, are in `website/texts/site.md` and its
-translations. The build fails on a link or an anchor that leads nowhere, on a README whose form the landing page cannot
+translations. The build fails on a link or an anchor that leads nowhere, on inline code that is not shown exactly as it is written, on a README whose form the landing page cannot
 read, and on a new guide that has no description there or no place in the menu (`website/astro.config.mjs`).
 
 **Look at it.** `make website`, then `make website-dev` for http://localhost:4321. Search works only in the built site:

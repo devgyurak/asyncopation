@@ -63,6 +63,9 @@ use Asyncopation; look for the `a*` methods on `objects`, related managers (`aad
 - **Tests.** Django's `TestCase` wraps a test in a transaction on Django's connection. Asyncopation does not see
   what the test created there, and what it writes is not rolled back. Use `RollbackTestCase`, and create the rows with `aobjects`
   ([testing](testing.md)). Tests with factories built on Django's ORM stay with `TransactionTestCase`.
+- **MySQL and MariaDB login timeouts.** `OPTIONS["connect_timeout"]` also limits `init_command` and the probe query
+  of `setup()` (and of the first query); a slow `init_command` longer than it fails with `OperationalError` 2013
+  where Django's `connect_timeout` does not cover it ([MySQL](mysql.md#driver-and-options)).
 
 ## What stays with Django
 

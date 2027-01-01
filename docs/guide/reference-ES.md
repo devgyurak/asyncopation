@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=c828b657d84b -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=cbeb270c13aa -->
 # Referencia de la API
 
 Todos los nombres públicos, con la página que explica cada uno. Todo lo demás, y cada módulo o atributo que empieza
@@ -94,6 +94,7 @@ manager) es de Django, y un QuerySet que devuelva se envuelve de nuevo.
 | Opción | Base de datos | |
 |---|---|---|
 | `DATABASES[alias]["OPTIONS"]["pool"]` | PostgreSQL | opciones de `psycopg_pool.AsyncConnectionPool` ([puesta en marcha](setup-ES.md)) |
+| `DATABASES[alias]["OPTIONS"]["connect_timeout"]` | MySQL, MariaDB | segundos para cada inicio de sesión de `setup()` / apertura diferida, 10 por defecto; cubre `init_command` y la consulta de sondeo ([MySQL](mysql-ES.md#driver-y-opciones)) |
 | `DATABASES[alias]["ASYNCOPATION"]["pool"]` | MySQL, MariaDB, Oracle | `min_size`, `max_size`, `timeout`, `max_waiting`, `max_idle` ([MySQL](mysql-ES.md), [Oracle](oracle-ES.md)) |
 | `DATABASES[alias]["ASYNCOPATION"]["kill_on_cancel"]` | MySQL, MariaDB | detiene en el servidor la sentencia de una tarea cancelada |
 | `DATABASES[alias]["ASYNCOPATION"]["password"]` | todas | función asíncrona llamada para cada conexión; devuelve un `str` ([puesta en marcha](setup-ES.md#contraseñas-desde-una-función)) |

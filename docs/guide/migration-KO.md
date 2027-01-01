@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/migration.md source-sha256=4edc17955043 -->
+<!-- i18n: source=docs/guide/migration.md source-sha256=5dd86faf5295 -->
 # Django 기본 async ORM에서 옮겨오기
 
 Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레드에서(`sync_to_async`), 요청마다 한 번에 하나씩
@@ -81,6 +81,9 @@ Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레�
   않는다. `_fetch_all()`, `__iter__()`, `aiterator()`, `__aiter__()`의 오버라이드, QuerySet 인스턴스에 직접 붙인 메서드, 패키지가 Django의 `QuerySet` 클래스 자체를 패치한 메서드도 호출되지 않는데, 이것은 **Django라면 호출한다**. 쓰고 있는 패키지에 있는지 확인한다. `get_queryset()`과 직접 만든 체이닝 메서드는 적용된다.
 - 직접 만든 `on_delete` 핸들러는 기록하는 collector를 받으며, 거기에는 [Django 메서드의 일부](writing-KO.md#삭제에서-실행되는-직접-만든-코드)만 있다.
 - MySQL과 MariaDB에서 취소된 문장은 `kill_on_cancel`을 켜지 않으면 서버에서 계속 실행된다([MySQL](mysql-KO.md)). Oracle에서는 락을 기다리는 문장이 계속된다([Oracle](oracle-KO.md#취소된-문장)).
+- **MySQL과 MariaDB의 로그인 제한 시간.** `OPTIONS["connect_timeout"]`은 `setup()`(과 첫 쿼리)의 `init_command`와 프로브
+  쿼리도 제한한다. 제한보다 느린 `init_command`는 Django의 `connect_timeout`이 덮지 않는 곳에서도 `OperationalError` 2013으로
+  실패한다([MySQL](mysql-KO.md#드라이버와-옵션)).
 - Django의 deprecation 경고가 호출한 파일이 아니라 Asyncopation의 파일을 가리킬 수 있다([읽기](reading-KO.md)).
 - 비밀번호가 바뀌는 경우: `DATABASES[alias]["ASYNCOPATION"]["password"]`는 Asyncopation의 연결에 쓸 async 함수를 받는다.
   Django 자체 연결에는 `ENGINE`의 백엔드 서브클래스와 `ASYNCOPATION["engine"]`이 필요하다. django-iam-dbauth처럼

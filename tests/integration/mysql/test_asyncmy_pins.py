@@ -9,6 +9,7 @@ from tests.support.mysql_env import MARIADB_ONLY, MYSQL_FAMILY, MYSQL_ONLY
 from tests.support.mysql_scenarios import (
     asyncmy_acquire_after_close_error,
     asyncmy_connection_facts,
+    asyncmy_incremental_warmup_facts,
     asyncmy_pool_warmup_facts,
     asyncmy_release_in_transaction_drops_the_connection,
     asyncmy_session_facts,
@@ -62,12 +63,23 @@ async def test_a_pool_created_empty_can_be_filled_and_closed(django_db_setup):
     assert (facts.freesize_after_close, facts.closed) == (0, True)
 
 
-async def test_open_closes_its_probe_connection_before_it_returns(django_db_setup):
+async def test_connections_appended_to_the_free_list_count_toward_pool_size(django_db_setup):
+    # when: the driver's direct warm-up path for #177
+    facts = await asyncmy_incremental_warmup_facts()
+    # then
+    assert facts.sizes == (1, 2)
+    assert facts.freesizes == (1, 2)
+    assert facts.minsize == 2
+
+
+async def test_open_closes_its_probe_and_keeps_the_directly_opened_pool_connection(
+    django_db_setup,
+):
     # when
     made, closed = await probe_connection_state_after_open()
     # then
-    assert made == 1
-    assert closed == [True]
+    assert made == 2
+    assert closed == [True, False]
 
 
 async def test_a_bytes_statement_is_sent_without_being_encoded_again(django_db_setup):

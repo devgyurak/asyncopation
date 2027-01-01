@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/migration.md source-sha256=4edc17955043 -->
+<!-- i18n: source=docs/guide/migration.md source-sha256=5dd86faf5295 -->
 # Migrar desde el ORM asíncrono del núcleo de Django
 
 `aget()`, `acreate()`, `asave()` y `async for` de Django ejecutan el ORM síncrono en un hilo
@@ -85,6 +85,9 @@ síncronas siguen usando la conexión de Django, en un hilo cuando se llaman des
 - Un handler `on_delete` propio recibe un collector que solo registra las llamadas y tiene [una parte de los métodos del de Django](writing-ES.md#tu-propio-código-en-una-eliminación).
 - Una sentencia cancelada en MySQL y MariaDB se sigue ejecutando en el servidor, a menos que actives
   `kill_on_cancel` ([MySQL](mysql-ES.md)). En Oracle, una sentencia que espera un bloqueo también continúa ([Oracle](oracle-ES.md#sentencias-canceladas)).
+- **Tiempos límite de inicio de sesión en MySQL y MariaDB.** `OPTIONS["connect_timeout"]` también limita `init_command` y la consulta
+  de sondeo de `setup()` (y de la primera consulta); un `init_command` más lento que él falla con `OperationalError` 2013
+  donde el `connect_timeout` de Django no lo cubre ([MySQL](mysql-ES.md#driver-y-opciones)).
 - Las advertencias de obsolescencia de Django pueden señalar un archivo de Asyncopation en lugar del tuyo
   ([lectura](reading-ES.md)).
 - Contraseñas cambiantes: `DATABASES[alias]["ASYNCOPATION"]["password"]` recibe una función asíncrona para

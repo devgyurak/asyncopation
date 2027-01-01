@@ -44,13 +44,14 @@ greeting, the login, asyncmy's session queries (`sql_mode`, `init_command`, auto
 `django.db.OperationalError` number 2003 (`Can't connect to MySQL server ...`); otherwise a stalled greeting, login
 or query raises `django.db.OperationalError` number 2013 with a `Lost connection to MySQL server ...` message (on
 a server that accepts TCP and never answers, Django's connection raises the same class and number for the initial
-packet; Django has no limit for later stalls). The time of an `ASYNCOPATION["password"]` function is not counted; the pool's
+packet; Django has no limit for later stalls). A TLS handshake that
+stalls can give either number. `True` and `False` as the value raise `ValueError`. The time of an `ASYNCOPATION["password"]` function is not counted; the pool's
 `timeout` limits it (an `OPTIONS["password_creator"]` call is counted). Unlike Django's `connect_timeout`, the
 limit also covers `init_command` and the probe query: a slow `init_command` longer than it now fails where Django
 waits for it. Queries after `setup()` are not limited by `connect_timeout`; use server-side limits
 (`max_statement_time`, `max_execution_time`, lock timeouts) or `OPTIONS["read_timeout"]`, which limits every answer
 of the server. Connections that a pool opens later (when it grows or replaces one) are limited by the pool's
-`timeout`, not by `connect_timeout`. A login of `setup()` (or of the first query of a process without `setup()`)
+`timeout`; of `connect_timeout` only asyncmy's own limits for the TCP connection and the TLS handshake remain. A login of `setup()` (or of the first query of a process without `setup()`)
 that fails or is cancelled aborts its transport at once, also after TLS is established. asyncmy closes a failed
 or cancelled connection that a pool opens later gracefully, so over TLS a silent server can keep it until the
 shutdown timeout (30 seconds).

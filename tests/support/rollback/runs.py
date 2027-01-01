@@ -63,7 +63,8 @@ def _run(command: list[str], **env: str) -> str:
                 **inherited,
                 "DJANGO_SETTINGS_MODULE": settings.SETTINGS_MODULE,
                 # Django puts None there on Oracle, which has no test database.
-                "ASYNCOPATION_TEST_DB_NAME": settings.DATABASES["default"]["TEST"].get("NAME") or "",
+                "ASYNCOPATION_TEST_DB_NAME": settings.DATABASES["default"]["TEST"].get("NAME")
+                or "",
                 **env,
             },
             stdout=subprocess.PIPE,

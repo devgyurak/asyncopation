@@ -3,6 +3,7 @@ behind a connection proxy has the proxy to itself."""
 
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator, Iterator
 
 import pytest
@@ -22,7 +23,17 @@ from tests.support.seeded import (
 
 
 @pytest.fixture(scope="session", autouse=True)
-def exclusive_proxy_run() -> Iterator[None]:
+def no_workers_where_they_would_share() -> None:
+    """Each worker of pytest-xdist has a test database of its own, but on Oracle all would use the tables of
+    one user, and behind a proxy all would change the settings of one proxy."""
+    if "PYTEST_XDIST_WORKER" in os.environ and (VENDOR == "oracle" or PROXY is not None):
+        pytest.fail(
+            "run the integration tests without -n on Oracle and behind a proxy", pytrace=False
+        )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def exclusive_proxy_run(no_workers_where_they_would_share: None) -> Iterator[None]:
     """Behind a proxy (`ASYNCOPATION_DB_PROXY`, issue #89) the whole run holds a lock: the
     measurements change proxy-wide settings and leave state on server connections that every
     other test through the same proxy could get. A second run stops before any test."""
@@ -43,7 +54,7 @@ def exclusive_proxy_run() -> Iterator[None]:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def oracle_accepts_connections() -> Iterator[None]:
+def oracle_accepts_connections(no_workers_where_they_would_share: None) -> Iterator[None]:
     """On Oracle the listener refuses connections when many are opened in a short time."""
     if VENDOR != "oracle":
         yield

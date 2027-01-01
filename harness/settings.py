@@ -3,6 +3,8 @@
 The database is selected through environment variables:
     ASYNCOPATION_DB       postgresql (default) | mysql | mariadb | oracle (`make oracle-up`)
     ASYNCOPATION_ORACLE_SERVICE  default FREEPDB1 (Oracle 23); XEPDB1 is the service of Oracle XE, version 21
+    ASYNCOPATION_TEST_DB_NAME  name of the test database (default test_asyncopation; a worker of pytest-xdist
+                          adds its own name to it)
     ASYNCOPATION_DB_NAME  force the database name (e2e/bench server processes point at the test DB)
     ASYNCOPATION_DB_HOST  default 127.0.0.1
     ASYNCOPATION_DB_USER  default asyncopation (the e2e lifespan server on MySQL/MariaDB logs in
@@ -71,7 +73,7 @@ _db: dict[str, Any] = {
     "USER": os.environ.get("ASYNCOPATION_DB_USER", "asyncopation"),
     "PASSWORD": "asyncopation",
     "CONN_MAX_AGE": int(os.environ.get("ASYNCOPATION_CONN_MAX_AGE", "0")),
-    "TEST": {"NAME": "test_asyncopation"},
+    "TEST": {"NAME": os.environ.get("ASYNCOPATION_TEST_DB_NAME") or "test_asyncopation"},
 }
 if PROXY is not None:
     _db.update(_PROXIES[PROXY][VENDOR])

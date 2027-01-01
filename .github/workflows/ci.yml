@@ -9,6 +9,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  PYTEST_WORKERS: "4"  # the cores of a runner; `auto` counts them differently from one machine to another
+
 jobs:
   check:
     name: lint, types, guards, unit
@@ -32,7 +35,7 @@ jobs:
       fail-fast: false
       matrix:
         db: [postgresql, mysql, mariadb]
-        python: ["3.12", "3.14"]
+        python: ["3.12", "3.14", "3.15"]
     env:
       ASYNCOPATION_DB: ${{ matrix.db }}
       HYPOTHESIS_PROFILE: ci
@@ -92,13 +95,14 @@ jobs:
       - run: make test-oracle ORACLE_TESTS='$(${{ matrix.tests }})'
 
   e2e:
-    name: e2e (${{ matrix.db }})
+    name: e2e (${{ matrix.db }}, py${{ matrix.python }})
     runs-on: ubuntu-latest
     needs: check
     strategy:
       fail-fast: false
       matrix:
         db: [postgresql, mysql, mariadb, oracle]
+        python: ["3.13", "3.15"]
     env:
       ASYNCOPATION_DB: ${{ matrix.db }}
     steps:
@@ -106,6 +110,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          python-version: ${{ matrix.python }}
       # MySQL/MariaDB: the e2e fixture creates the server's own user through MySQLdb (mysqlclient).
       - if: contains(fromJSON('["mysql", "mariadb"]'), matrix.db)
         run: sudo apt-get update && sudo apt-get install -y libmysqlclient-dev pkg-config
@@ -171,7 +176,8 @@ jobs:
         run: >-
           uv run --no-sync pytest tests/unit -m "not django_pin"
           --ignore=tests/unit/django_drift --ignore=tests/unit/compile
+          -n "$PYTEST_WORKERS" --dist worksteal
       - if: ${{ !cancelled() }}
         run: make db-up SERVICES=postgres
       - if: ${{ !cancelled() }}
-        run: uv run --no-sync pytest tests/integration
+        run: uv run --no-sync pytest tests/integration -n "$PYTEST_WORKERS" --dist worksteal

@@ -9,6 +9,8 @@ tests/support/ported_drift.py (review the diff, then add the digest with a comme
 port).
 """
 
+import sys
+
 import django
 import pytest
 
@@ -18,6 +20,7 @@ from tests.support.ported_drift import (
     PORTED,
     REUSED,
     copy_with_one_change,
+    digest_of,
     digests_of_a_moved_function,
     first_digests,
     function_digest,
@@ -153,3 +156,29 @@ def test_every_function_named_in_a_port_header_is_pinned():
     named = header_names()
     # then
     assert named == set(PORTED)
+
+
+@pytest.mark.skipif(sys.version_info < (3, 15), reason="lazy imports are new in Python 3.15")
+def test_a_lazy_import_changes_the_digest_of_a_class(tmp_path):
+    # given
+    eager, lazy = "class f:\n    import os\n", "class f:\n    lazy import os\n"
+    # when
+    digests = [digest_of(eager, tmp_path), digest_of(lazy, tmp_path)]
+    # then
+    assert digests[0] != digests[1]
+
+
+def test_the_digest_of_an_import_is_the_same_on_every_python(tmp_path):
+    # when
+    digest = digest_of("def f():\n    import os\n    from . import a\n", tmp_path)
+    # then
+    assert digest == "62a73991da8ecbcf"
+
+
+def test_a_text_that_looks_like_the_field_of_an_import_stays_in_the_digest(tmp_path):
+    # given
+    sources = ('def f():\n    return "x, is_lazy=0"\n', 'def f():\n    return "x"\n')
+    # when
+    digests = [digest_of(sources[0], tmp_path), digest_of(sources[1], tmp_path)]
+    # then
+    assert digests[0] != digests[1]

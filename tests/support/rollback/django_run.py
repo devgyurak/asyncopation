@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import multiprocessing
+import os
 import sys
 import zlib
 from pathlib import Path
@@ -54,8 +55,8 @@ def main() -> None:
     if parallel:
         multiprocessing.set_start_method("spawn")
         # Of its own, and dropped afterwards: a database that is in use cannot be cloned.
-        # The same name after a run that was killed, and another one in another checkout.
-        checkout = zlib.crc32(__file__.encode())
+        # The same name after a run that was killed, and another one in another checkout or pytest-xdist worker.
+        checkout = zlib.crc32((__file__ + os.environ.get("PYTEST_XDIST_WORKER", "")).encode())
         name = f"test_asyncopation_parallel_{checkout:08x}"
         settings.DATABASES["default"]["TEST"]["NAME"] = name
     django.setup()

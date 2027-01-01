@@ -69,8 +69,6 @@ _CONTENT_TYPES = "contrib/contenttypes/models.py"
 _ORACLE = "db/backends/oracle/base.py"
 # Python 3.13 leaves empty lists and `None` fields out of `ast.dump` unless asked.
 _DUMP_OPTIONS: dict[str, bool] = {"show_empty": True} if sys.version_info >= (3, 13) else {}
-# Python 3.15 says of every import statement whether it is a lazy one. A lazy import stays in the digest.
-_NOT_LAZY = ", is_lazy=0"
 
 type Pins = dict[tuple[str, str], tuple[str, ...]]
 
@@ -1185,6 +1183,14 @@ def _definitions(node: ast.AST) -> Iterator[ast.FunctionDef | ast.AsyncFunctionD
             yield from _definitions(child)
 
 
+def _forget_eager_imports(tree: ast.AST) -> None:
+    """Python 3.15 says of every import statement whether it is a lazy one. Without the field where it is
+    not, the digest is that of the older versions; a lazy import still changes it."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import | ast.ImportFrom) and not getattr(node, "is_lazy", 1):
+            del node.is_lazy  # ty: ignore[missing-attribute]
+
+
 def function_digest(path: str, qualname: str, root: Path | None = None) -> str:
     """The digest of ``qualname``'s AST in ``<root>/<path>``; ``root`` is a ``django`` package
     directory, the installed one by default (another one: a scratch copy of Django main). ``ABSENT``
@@ -1194,10 +1200,16 @@ def function_digest(path: str, qualname: str, root: Path | None = None) -> str:
         source = (root or _DJANGO) / file
         found = _find(ast.parse(source.read_text("utf-8")), name) if source.is_file() else None
         if found is not None:
+            _forget_eager_imports(found)
             dump = ast.dump(found, include_attributes=False, **_DUMP_OPTIONS)
-            dump = dump.replace(_NOT_LAZY, "")
             return hashlib.sha256(dump.encode()).hexdigest()[:16]
     return ABSENT
+
+
+def digest_of(source: str, root: Path) -> str:
+    """The digest of the function ``f`` in ``source``, written to a file under ``root``."""
+    (root / "module.py").write_text(source, encoding="utf-8")
+    return function_digest("module.py", "f", root=root)
 
 
 def installed_digests(pins: Pins) -> dict[tuple[str, str], str]:

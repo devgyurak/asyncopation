@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/workflow.md source-sha256=7e1cf72b4c4f -->
+<!-- i18n: source=docs/workflow.md source-sha256=557350abe988 -->
 # 에이전트 개발 워크플로
 
 원문(영어): [workflow.md](workflow.md)
@@ -131,7 +131,7 @@ bypass 머지도 검사된다. 그중 `proxy` 잡(PgBouncer와 ProxySQL 뒤에�
 
 ```bash
 make db-up && make check          # 세션 시작
-make test-int ASYNCOPATION_DB=mysql
+make test-int ASYNCOPATION_DB=mysql   # 여러 프로세스로 실행. PYTEST_WORKERS=0이면 하나
 make agents-sync                  # .agents/ 수정 후
 uv run python -m tools.guards --changed
 make bench-micro                  # 핫 패스 변경 시

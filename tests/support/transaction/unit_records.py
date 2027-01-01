@@ -48,7 +48,7 @@ def in_flight_is(count: int) -> Callable[[], bool]:
 class LoopErrors:
     """What the running loop's exception handler was told (a finalizer's error lands there), restored on
     ``close()``. Without the objects it names: "Task was destroyed but it is pending!" comes with the task,
-    and since Python 3.15 a task that somebody keeps from there is still seen by its weak references."""
+    and since Python 3.15 a weak reference without a callback still sees a task that is kept from there."""
 
     def __init__(self) -> None:
         self.loop = asyncio.get_running_loop()

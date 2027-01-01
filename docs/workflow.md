@@ -133,7 +133,7 @@ English text changes.
 
 ```bash
 make db-up && make check          # start of a session
-make test-int ASYNCOPATION_DB=mysql
+make test-int ASYNCOPATION_DB=mysql   # several processes; PYTEST_WORKERS=0 for one
 make agents-sync                  # after editing .agents/
 uv run python -m tools.guards --changed
 make bench-micro                  # hot-path change

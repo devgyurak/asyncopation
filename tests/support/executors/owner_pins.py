@@ -407,7 +407,7 @@ class KeptByTheHandler:
 
 async def abandoned_task_kept_by_the_error_handler(env: ExecEnv) -> KeptByTheHandler:
     """As `abandoned_task_holding_an_open_pin`, but the loop's exception handler keeps what it is told, the
-    task included, as an error reporter may. Since Python 3.15 the weak references to such a task live on."""
+    task included, as an error reporter may. Since Python 3.15 a weak reference without a callback, such as the pin's to its owner, still sees that task."""
     entered = asyncio.Event()
 
     async def abandoned() -> None:

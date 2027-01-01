@@ -9,6 +9,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  PYTEST_WORKERS: "4"  # the cores of a runner; `auto` counts them differently from one machine to another
+
 jobs:
   check:
     name: lint, types, guards, unit
@@ -173,7 +176,8 @@ jobs:
         run: >-
           uv run --no-sync pytest tests/unit -m "not django_pin"
           --ignore=tests/unit/django_drift --ignore=tests/unit/compile
+          -n "$PYTEST_WORKERS" --dist worksteal
       - if: ${{ !cancelled() }}
         run: make db-up SERVICES=postgres
       - if: ${{ !cancelled() }}
-        run: uv run --no-sync pytest tests/integration
+        run: uv run --no-sync pytest tests/integration -n "$PYTEST_WORKERS" --dist worksteal

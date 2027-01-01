@@ -21,6 +21,7 @@ Read before non-trivial work: `docs/design/plan.md` (plan and roadmap), `docs/ar
 | Fast gate | `make check` (ruff format check, ruff lint, ty with the `examples` group, import-linter, guards, agents-check, unit tests) |
 | Format | `make fmt` (ruff format + ruff check --fix) |
 | Integration | `make test-int` (`ASYNCOPATION_DB=postgresql\|mysql\|mariadb`) |
+| Workers | `make test-unit` and `make test-int` run in several processes (pytest-xdist; `PYTEST_WORKERS`, default `auto`, at most 8; `PYTEST_WORKERS=0` for one process). A plain `uv run pytest` runs in one |
 | Pure-Python psycopg | `make test-compose-python` (PostgreSQL; `compose_sql` live and compile differential tests with `PSYCOPG_IMPL=python`; needs libpq and `make db-up`; checks that the pure-Python implementation is the one loaded) |
 | Proxies | `make proxy-up` / `make test-proxy` (PgBouncer session + transaction mode in front of PostgreSQL, ports 25433/25434, `ASYNCOPATION_DB_PROXY=pgbouncer-session\|pgbouncer-transaction`) and `make proxysql-up` / `make test-proxysql` (ProxySQL in front of MySQL and MariaDB, ports 23316/23317, `ASYNCOPATION_DB_PROXY=proxysql`): measurements in `tests/integration/proxy` plus a suite subset; results in `docs/proxy-measurements.md` |
 | E2E | `make test-e2e` (installs the `examples` group for the API framework examples; `ASYNCOPATION_DB` as above; on MySQL/MariaDB the lifespan tests create a per-server user `ASYNCOPATION_DB_USER` through the root account, see the `test-db` skill) |

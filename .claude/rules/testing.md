@@ -141,6 +141,12 @@ async driver and through a synchronous Django `DatabaseWrapper` built from the s
 `tests/support/drivers/reference.py`; MySQL/MariaDB: `compare_with_sync` / `compare_outcomes` in
 `tests/support/mysql_reference.py`, against mysqlclient). See the `differential-testing` skill.
 
+## Workers
+`make test-unit` and `make test-int` split the tests over several processes (pytest-xdist) in no fixed order, also in CI.
+A worker has its own test database, but the server, the file system and the ports are shared: give a role, a user, a
+database or a file that a test creates a name of its own (`RUN_ID`, `tmp_path`), look only at sessions that the test opened,
+and pass `ASYNCOPATION_TEST_DB_NAME` to a process that opens the test database.
+
 ## Backends
 Every integration test must pass on postgresql, mysql, mariadb and oracle (Oracle 23 runs in CI for
 every pull request and 21 every night, `make test-oracle` locally; `ORACLE_FROM_23_ONLY` and `ORACLE_BEFORE_23_ONLY` mark what differs). Backend-specific behaviour

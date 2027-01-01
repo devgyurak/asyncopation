@@ -57,7 +57,7 @@ Lo que dicen las páginas del sitio web además de los documentos del repositori
 - `search.reading`: Ejecuta cualquier QuerySet de Django sin un hilo: await aq(queryset).alist(), streaming de muchas filas con aiterator(), prefetch de relaciones y SQL directo.
 - `search.relations`: Carga relaciones y campos diferidos en código Django asíncrono con afetch(): una consulta para muchos objetos y un error en vez de una consulta oculta.
 - `search.writing`: Crea, guarda, actualiza y elimina modelos de Django en vistas asíncronas con acreate(), asave(), escrituras masivas, adelete() y relaciones muchos a muchos.
-- `search.transactions`: async_atomic es transaction.atomic para Django asíncrono: savepoints, on_commit y cancelación. Fuera del bloque, asyncio.gather ejecuta consultas en paralelo.
+- `search.transactions`: async_atomic es transaction.atomic para Django asíncrono: savepoints, on_commit, errores y cancelación. Fuera de él, asyncio.gather lanza consultas en paralelo.
 - `search.sessions`: Lee y escribe las sesiones de base de datos de Django en vistas asíncronas sin un hilo: un ajuste las lleva a las conexiones asíncronas de Asyncopation.
 - `search.authentication`: Lee el usuario, comprueba permisos e inicia sesión desde vistas asíncronas de Django en conexiones asíncronas, con un reemplazo de ModelBackend.
 - `search.api-frameworks`: Usa Asyncopation con django-ninja, adrf (Django REST framework), django-modern-rest y django-bolt: ejemplos probados y adaptadores de paginación.

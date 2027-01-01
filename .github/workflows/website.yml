@@ -78,6 +78,7 @@ jobs:
     timeout-minutes: 10
     concurrency:
       group: website
+      queue: max  # a run that waits is not cancelled by the next one, which the check below may refuse
     environment:
       name: website
       url: https://asyncopation.devgyurak.com/
@@ -95,14 +96,21 @@ jobs:
         with:
           name: site
           path: website/dist/
-      # Here, after the wait for the concurrency group: a run that is late, or is repeated, must not bring back old documents.
-      - name: no newer release is on PyPI
+      # Here, after the wait for the concurrency group: a late or repeated run must not bring back old documents, and the
+      # site must not describe a version that nobody can install. PyPI can need a moment to show a new one.
+      - name: the tag is the latest release on PyPI
         env:
           TAG: ${{ inputs.tag }}
         run: |
-          latest="$(curl -fsS --retry 5 https://pypi.org/pypi/django-asyncopation/json | jq -er .info.version)"
-          newest="$(printf '%s\n' "${TAG#v}" "$latest" | sort -V | tail -n 1)"
-          [ "$newest" = "${TAG#v}" ] || { echo "::error::$TAG is older than $latest, the release on PyPI"; exit 1; }
+          for attempt in 1 2 3 4 5 6; do
+            latest="$(curl -fsS --retry 5 https://pypi.org/pypi/django-asyncopation/json | jq -er .info.version)"
+            [ "$latest" != "${TAG#v}" ] || exit 0
+            # Only a newer version can still appear.
+            [ "$(printf '%s\n' "${TAG#v}" "$latest" | sort -V | tail -n 1)" = "${TAG#v}" ] || break
+            [ "$attempt" = 6 ] || sleep 20
+          done
+          echo "::error::the latest release on PyPI is $latest, not ${TAG#v}"
+          exit 1
       - run: npx wrangler deploy
         working-directory: website
         env:

@@ -11,7 +11,7 @@ import GithubSlugger from 'github-slugger';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { toString } from 'mdast-util-to-string';
-import { micromark } from 'micromark';
+import { micromark, parse as parser, postprocess, preprocess } from 'micromark';
 import { gfm, gfmHtml } from 'micromark-extension-gfm';
 import { visit } from 'unist-util-visit';
 
@@ -109,14 +109,12 @@ function target(url, source) {
 
 /** `text` with the destination of every link and image replaced; everything else stays as it is written. */
 function relink(text, source) {
+  const document = parser({ extensions: [gfm()] }).document().write(preprocess()(text, undefined, true));
   const edits = [];
-  visit(parse(text), ['link', 'image', 'definition'], (node) => {
-    const start = node.position.start.offset;
-    const written = text.slice(start, node.position.end.offset);
-    const at = written.lastIndexOf(node.url);
-    const url = target(node.url, source);
-    if (at >= 0 && url !== node.url) edits.push([start + at, start + at + node.url.length, url]);
-  });
+  for (const [event, { type, start, end }] of postprocess(document)) {
+    if (event !== 'enter' || !/^(resource|definition)DestinationString$/.test(type)) continue;
+    edits.push([start.offset, end.offset, target(text.slice(start.offset, end.offset), source)]);
+  }
   for (const [start, end, url] of edits.sort((a, b) => b[0] - a[0])) text = text.slice(0, start) + url + text.slice(end);
   return text;
 }
@@ -213,6 +211,9 @@ function sections() {
   });
 }
 
+/** Text that is no Markdown, for an element in a page. */
+const plain = (text) => text.replace(/[&<>]/g, (character) => `&#${character.codePointAt(0)};`);
+
 function writeReleases() {
   const releases = [];
   for (const { heading, body } of sections()) {
@@ -226,7 +227,7 @@ function writeReleases() {
     releases.push({ version, date, description });
   }
   for (const [language, { landing, search }] of Object.entries(TEXTS)) {
-    const list = releases.map(({ version, date, description }) => `## [${version}](${prefix(language)}releases/${version}/)\n\n${date}\n\n${description}`);
+    const list = releases.map(({ version, date, description }) => `## [${version}](${prefix(language)}releases/${version}/)\n\n${date}\n\n<p lang="en">${plain(description)}</p>`);
     const data = { title: landing.releases, description: search.releases, editUrl: false };
     write(join(PAGES, language === 'en' ? '' : language, 'releases/index.md'), page(data, list.join('\n\n')));
   }

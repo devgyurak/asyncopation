@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/workflow.md source-sha256=32301be9e7e9 -->
+<!-- i18n: source=docs/workflow.md source-sha256=d12c1bb0e326 -->
 # 에이전트 개발 워크플로
 
 원문(영어): [workflow.md](workflow.md)
@@ -107,7 +107,7 @@ bypass 머지도 검사된다. 그중 `proxy` 잡(PgBouncer와 ProxySQL 뒤에�
 | 업스트림 drift | `tests/unit/django_drift` (ledger, asgiref 핀) | `make test-unit`, CI; `django-main` canary job이 `django_pin` 테스트를 제외하고 이를 `tests/unit/compile`(mysqlclient 설치, `ASYNCOPATION_REQUIRE_MYSQLDB=1`; `ci.yml`의 step `django-drift` / `integration-drift`는 `test_pin_marker.py`가 id로 찾아 `name`을 제외하고 통째로 비교)과 함께 실행하고, 나머지 `tests/unit`과 `tests/integration`도 Django main에서 실행 |
 | E2E | uvicorn + httpx | `make test-e2e`, CI (PostgreSQL, MySQL, MariaDB, Oracle 23을 각각 Python 3.13과 3.15로; Oracle 21은 매일 밤) |
 | 보안 | Trivy: `uv.lock`과 `website/package-lock.json`의 알려진 취약점, Dockerfile 실수, 비밀 값 (HIGH와 CRITICAL이면 실패; `trivy.yaml`) | `make trivy`, CI (`trivy.yml`: 모든 PR과 푸시, `develop`은 매주) |
-| 웹사이트 | 모든 페이지, 문구, 링크를 갖춰 빌드되는지. `website/`, `docs/`, `branding/`, `examples/api_frameworks/README.md`, README, CHANGELOG가 바뀔 때 | `make website`, CI (`website.yml`, 9절) |
+| 웹사이트 | 모든 페이지, 문구, 링크를 갖춰 빌드되는지. `website/`, `docs/`, `branding/`, `examples/api_frameworks/README.md`, README, CHANGELOG, `website.yml`이 바뀔 때 | `make website`, CI (`website.yml`, 9절) |
 | 성능 | micro + k6 하네스 | `make bench-micro` / `make bench`, CI (수동 / 야간) |
 | 브랜치 흐름 | GitHub 설정과 ruleset + `branch-policy.yml` + `pr-target.yml` + `CODEOWNERS` | 모든 푸시, PR, 태그 |
 
@@ -193,8 +193,8 @@ README만 보여준다), 빌드하고, wheel을 세 드라이버와 함께 한 �
 **배포.** `.github/workflows/website.yml`은 `develop`이 아니라 릴리스의 문서를 올린다. 릴리스가 자기 태그로 이
 워크플로를 시작하며, 알파, 베타, 릴리스 후보는 제외한다. 별도의 실행이라서 실패해도 릴리스는 그대로다. 다시
 실행하거나 릴리스 사이에 `website/`의 변경을 올리려면 마지막 릴리스의 태그로
-`gh workflow run website.yml --ref develop -f tag=vX.Y.Z`를 실행한다. 그보다 오래된 태그는
-거부하므로, 늦게 끝나거나 다시 실행한 작업이 옛 문서를 되살리지 못한다.
+`gh workflow run website.yml --ref develop -f tag=vX.Y.Z`를 실행한다. PyPI의 최신
+릴리스만 올릴 수 있으므로, 늦게 끝나거나 다시 실행한 작업이 옛 문서를 되살리지 못한다.
 
 **첫 배포 전에 한 번.** GitHub에 `website` 환경을 만들어 `develop` 브랜치와 `v*` 태그만 허용하고, 비밀 값
 `CLOUDFLARE_API_TOKEN`("Edit Cloudflare Workers" 템플릿, 해당 계정과 `devgyurak.com` 영역으로 제한)과

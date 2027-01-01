@@ -1,4 +1,4 @@
-<!-- i18n: source=website/texts/site.md source-sha256=001c11951f4d -->
+<!-- i18n: source=website/texts/site.md source-sha256=191b4bbaab28 -->
 # Textos do site
 
 O que as páginas do site dizem além dos documentos do repositório. O `scripts/content.mjs` lê este arquivo: um texto por linha e os mesmos nomes em cada idioma.
@@ -71,6 +71,8 @@ O que as páginas do site dizem além dos documentos do repositório. O `scripts
 ## Caixas de aviso
 
 - `box.important`: Importante
+- `box.warning`: Aviso
+- `box.caution`: Cuidado
 
 ## Starlight
 

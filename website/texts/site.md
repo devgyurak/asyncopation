@@ -70,6 +70,8 @@ What the pages of the website say beside the documents of the repository. `scrip
 ## Alert boxes
 
 - `box.important`: Important
+- `box.warning`: Warning
+- `box.caution`: Caution
 
 ## Starlight
 

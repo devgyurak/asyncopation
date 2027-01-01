@@ -144,14 +144,15 @@ function unbroken(text) {
   return text;
 }
 
-/** GitHub's alert boxes as Starlight's asides. Starlight has no "Important", so that box says it in its title. */
+/** GitHub's alert boxes as Starlight's asides. The kinds that Starlight names otherwise have GitHub's name as the title. */
 function asides(text, language) {
   for (const { type, position } of parse(text).children.reverse()) {
     const box = text.slice(position.start.offset, position.end.offset);
     const [first, kind] = box.match(/^> \[!([A-Z]+)\]\n/) ?? [];
     if (type !== 'blockquote' || !ASIDES[kind]) continue;
     const body = box.slice(first.length).replace(/^> ?/gm, '');
-    const title = kind === 'IMPORTANT' ? `[${TEXTS[language].box.important}]` : '';
+    const name = TEXTS[language].box[kind.toLowerCase()];
+    const title = name ? `[${name}]` : '';
     text = `${text.slice(0, position.start.offset)}:::${ASIDES[kind]}${title}\n${body}\n:::${text.slice(position.end.offset)}`;
   }
   return text;

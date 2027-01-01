@@ -191,7 +191,8 @@ copy of the workflow, so without the ruleset whoever can push a tag could tag a 
 texts that are in none of them, such as the descriptions for search engines, are in `website/texts/site.md` and its
 translations. The build fails on a link or an anchor that leads nowhere, on inline code that is not shown exactly as it is written, on a README whose form the landing page cannot
 read, on a new guide that has no description there or no place in the menu (`website/astro.config.mjs`), on a CHANGELOG
-section whose heading is not `## [X.Y.Z] - YYYY-MM-DD`, and on a tag that has no section.
+section whose heading is not `## [X.Y.Z] - YYYY-MM-DD`, and on a tag that has no section. The sections of pre-releases
+and `## [Unreleased]` are allowed and not shown.
 
 **Look at it.** `make website`, then `make website-dev` for http://localhost:4321. Search works only in the built site:
 `cd website && npm run preview`.

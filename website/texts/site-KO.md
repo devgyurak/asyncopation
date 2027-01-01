@@ -1,4 +1,4 @@
-<!-- i18n: source=website/texts/site.md source-sha256=001c11951f4d -->
+<!-- i18n: source=website/texts/site.md source-sha256=191b4bbaab28 -->
 # 웹사이트 문구
 
 저장소 문서에 없는 웹사이트 문구. `scripts/content.mjs`가 읽는다. 한 줄에 문구 하나이고, 이름은 모든 언어에서 같다.
@@ -71,6 +71,8 @@
 ## 알림 상자
 
 - `box.important`: 중요
+- `box.warning`: 경고
+- `box.caution`: 주의
 
 ## Starlight
 

@@ -140,7 +140,7 @@ async driver and through a synchronous Django `DatabaseWrapper` built from the s
 
 ## Workers
 `make test-unit` and `make test-int` split the tests over several processes (pytest-xdist) in no fixed order, also in CI.
-A worker has its own test database, but the server, the file system and the ports are shared: give a role, a user, a
+A worker of the integration tests has its own test database, but the server, the file system and the ports are shared: give a role, a user, a
 database or a file that a test creates a name of its own (`RUN_ID`, `tmp_path`), look only at sessions that the test opened,
 and pass `ASYNCOPATION_TEST_DB_NAME` to a process that opens the test database.
 

@@ -1,0 +1,526 @@
+---
+import { Code } from '@astrojs/starlight/components';
+import texts from '../generated/texts.json';
+import site from '../generated/site.json';
+import Benchmarks from './Benchmarks.astro';
+import Maintainer from './Maintainer.astro';
+import Timeline from './Timeline.astro';
+
+const pages = import.meta.glob('../generated/landing/*.json', { eager: true, import: 'default' });
+const locale = Astro.locals.starlightRoute.locale ?? 'en';
+const data = pages[`../generated/landing/${locale}.json`] as any;
+const t = texts[locale as keyof typeof texts].landing;
+const home = locale === 'en' ? '/' : `/${locale}/`;
+const [latest] = site.releases;
+
+const databases = [
+  { name: 'PostgreSQL', extra: 'postgresql' },
+  { name: 'MySQL, MariaDB', extra: 'mysql' },
+  { name: 'Oracle', extra: 'oracle' },
+];
+
+const before = `async def rename(request, pk):
+    await save_title(pk, request.POST["title"])
+
+    latest = Book.objects.order_by("-id")[:20]
+    # one after the other, in a thread
+    books = [book async for book in latest]
+    total = await Book.objects.acount()
+    ...
+
+
+@sync_to_async
+def save_title(pk, title):
+    with transaction.atomic():
+        book = Book.objects.select_for_update().get(pk=pk)
+        book.title = title
+        book.save()`;
+
+const after = `async def rename(request, pk):
+    async with async_atomic():
+        locked = aq(Book.objects.select_for_update())
+        book = await locked.aget(pk=pk)
+        book.title = request.POST["title"]
+        await asave(book)
+
+    latest = Book.objects.order_by("-id")[:20]
+    # at the same time, on two connections
+    books, total = await asyncio.gather(
+        aq(latest).alist(),
+        Book.aobjects.acount(),
+    )
+    ...`;
+// The lines that are Asyncopation.
+const changed = [2, 3, 6, 10, 11, 12];
+---
+
+<div class="home not-content">
+  <section class="hero">
+    <h1 id="_top" data-page-title>{data.tagline}</h1>
+    <div class="opening">
+      <p class="lead">{t.lead} <strong>{t.leadEnd}</strong></p>
+      <div class="install">
+        <fieldset>
+          <legend class="sr-only">{t.database}</legend>
+          {
+            databases.map(({ name, extra }, index) => (
+              <label>
+                <input type="radio" name="install" value={extra} checked={index === 0} />
+                <span>{name}</span>
+              </label>
+            ))
+          }
+        </fieldset>
+        <div class="command">
+          <code translate="no">pip install <span class="package">"django-asyncopation[<span data-extra>postgresql</span>]"</span></code>
+          <button type="button" data-copy data-copied={t.copied}>{t.copy}</button>
+        </div>
+        <p class="actions">
+          <a class="primary" href={`${home}setup/`}>{t.start}</a>
+          <a href={site.repository}>GitHub</a>
+        </p>
+        <p class="needs">Python {data.needs.python} · Django {data.needs.django} · <a href="#status">{t.alpha}</a></p>
+      </div>
+    </div>
+    <Timeline {t} />
+  </section>
+
+  <section class="compare" data-pagefind-ignore>
+    <h2>{t.compare}</h2>
+    <p class="intro">{t.compareText} <a href={`${home}migration/`}>{t.compareLink}</a></p>
+    <div class="panes">
+      <div><h3>Django</h3><Code code={before} lang="python" title="views.py" /></div>
+      <div><h3>Asyncopation</h3><Code code={after} lang="python" title="views.py" mark={changed} /></div>
+    </div>
+  </section>
+
+  <section class="highlights">
+    <h2>{t.highlights}</h2>
+    <dl>
+      {
+        data.highlights.map((item: any) => (
+          <div>
+            <dt>{item.title}</dt>
+            <dd set:html={item.text} />
+          </div>
+        ))
+      }
+    </dl>
+    <p class="status" id="status" set:html={data.status} />
+  </section>
+
+  <Benchmarks data={data.benchmarks} {t} repository={site.repository} gitref={site.ref} />
+
+  <section class="guide">
+    <h2>{t.guide}</h2>
+    <ul>
+      {
+        data.guide.map((item: any) => (
+          <li>
+            <a href={item.url}>{item.title}</a>
+            <span set:html={item.about} />
+          </li>
+        ))
+      }
+    </ul>
+  </section>
+
+  <footer>
+    <a href={`${home}releases/${latest.version}/`}>{t.latest}: {latest.version}</a>
+    <a href={`${home}releases/`}>{t.releases}</a>
+    <a href={site.pypi}>PyPI</a>
+    <a href={`${site.repository}/tree/${site.ref}/docs/adr`}>{t.decisions}</a>
+    <a href={`${site.repository}/blob/${site.ref}/LICENSE`}>{t.license}</a>
+    <div class="maintainer"><Maintainer /></div>
+  </footer>
+</div>
+
+<script>
+  const extra = document.querySelector('[data-extra]')!;
+  document.querySelectorAll<HTMLInputElement>('input[name="install"]').forEach((input) => {
+    if (input.checked) extra.textContent = input.value;
+    input.addEventListener('change', () => (extra.textContent = input.value));
+  });
+
+  const button = document.querySelector<HTMLButtonElement>('[data-copy]')!;
+  const label = button.textContent;
+  button.addEventListener('click', async () => {
+    await navigator.clipboard.writeText(extra.parentElement!.textContent!);
+    button.textContent = button.dataset.copied!;
+    setTimeout(() => (button.textContent = label), 1600);
+  });
+</script>
+
+<style>
+  .home {
+    color: var(--sl-color-gray-2);
+    font-size: 1.0625rem;
+    line-height: 1.6;
+  }
+
+  h1,
+  h2,
+  h3,
+  dt {
+    color: var(--sl-color-white);
+    font-weight: 600;
+  }
+
+  h1 {
+    max-width: 15ch;
+    font-size: clamp(2.625rem, 7.2vw, 5.5rem);
+    line-height: 1;
+    letter-spacing: -0.04em;
+    text-wrap: balance;
+  }
+
+  h1:lang(ko) {
+    max-width: 17ch;
+    line-height: 1.16;
+    font-size: clamp(2.25rem, 6.2vw, 4.75rem);
+  }
+
+  h1:is(:lang(es), :lang(pt)) {
+    max-width: 24ch;
+    font-size: clamp(2.25rem, 5.6vw, 4.25rem);
+    line-height: 1.04;
+  }
+
+  h2 {
+    font-size: clamp(1.75rem, 3.4vw, 2.5rem);
+    line-height: 1.15;
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+  }
+
+  p,
+  dd {
+    text-wrap: pretty;
+  }
+
+  .home :global(a) {
+    color: var(--sl-color-text-accent);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.2em;
+  }
+
+  .home :global(a:hover) {
+    color: var(--sl-color-white);
+  }
+
+  .home :global(:is(p, dd, li, span) code) {
+    font-size: 0.9em;
+    color: var(--sl-color-white);
+    white-space: nowrap;
+  }
+
+  section {
+    padding-block: clamp(3rem, 7vw, 5rem);
+  }
+
+  .hero {
+    padding-block: clamp(2rem, 5vw, 4.5rem) clamp(2.5rem, 6vw, 4.5rem);
+  }
+
+  .opening {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2rem;
+    margin-block: clamp(1.75rem, 3.5vw, 2.75rem) clamp(2.5rem, 5vw, 4rem);
+  }
+
+  .lead strong {
+    display: block;
+    color: var(--sl-color-white);
+    font-weight: 600;
+  }
+
+  .lead {
+    text-wrap: balance;
+    max-width: 33rem;
+    font-size: clamp(1.0625rem, 1.6vw, 1.25rem);
+    line-height: 1.55;
+  }
+
+  fieldset {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1.25rem;
+    padding: 0;
+    border: 0;
+  }
+
+  label {
+    cursor: pointer;
+    font-size: 0.9375rem;
+  }
+
+  input {
+    position: absolute;
+    opacity: 0;
+  }
+
+  label span {
+    display: block;
+    padding-block: 0.375rem;
+    border-bottom: 2px solid transparent;
+    color: var(--sl-color-gray-3);
+  }
+
+  label:hover span {
+    color: var(--sl-color-white);
+  }
+
+  input:checked + span {
+    border-color: currentColor;
+    color: var(--sl-color-white);
+    font-weight: 600;
+  }
+
+  input:focus-visible + span {
+    outline: 2px solid var(--late);
+    outline-offset: 2px;
+  }
+
+  .command {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 0.5rem;
+    padding: 0.25rem 0.25rem 0.25rem 1rem;
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--sl-color-white);
+  }
+
+  .command code {
+    flex: 1;
+    overflow-x: auto;
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+  }
+
+  /* On a phone the package goes to a line of its own, in one piece where it fits. */
+  .package {
+    display: inline-block;
+    max-width: 100%;
+  }
+
+  .command button {
+    min-height: 2.5rem;
+    padding-inline: 0.875rem;
+    border: 0;
+    border-radius: 3px;
+    background: none;
+    color: var(--sl-color-gray-3);
+    font: inherit;
+    font-size: 0.9375rem;
+    cursor: pointer;
+  }
+
+  @media (max-width: 30rem) {
+    .command {
+      gap: 0;
+      padding-inline-start: 0.75rem;
+    }
+
+    .command button {
+      padding-inline: 0.625rem;
+    }
+  }
+
+  .command button:hover {
+    background: var(--sl-color-gray-6);
+    color: var(--sl-color-white);
+  }
+
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 1.5rem;
+    margin-top: 1rem;
+  }
+
+  .home .primary {
+    padding: 0.625rem 1.25rem;
+    border-radius: 4px;
+    background: var(--sl-color-white);
+    color: var(--sl-color-black);
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  .home .primary:hover {
+    background: var(--sl-color-gray-2);
+    color: var(--sl-color-black);
+  }
+
+  .needs {
+    margin-top: 1rem;
+    color: var(--sl-color-gray-3);
+    font-size: 0.9375rem;
+  }
+
+  .home .needs a {
+    color: inherit;
+  }
+
+  .intro {
+    max-width: 44rem;
+    margin-block: 0.75rem 2rem;
+  }
+
+  .panes {
+    display: grid;
+    gap: 1.5rem;
+  }
+
+  .panes > div {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .panes :global(:is(.expressive-code, figure)) {
+    display: grid;
+    flex: 1;
+    margin: 0;
+  }
+
+  h3 {
+    margin-bottom: 0.625rem;
+    font-size: 1.0625rem;
+  }
+
+  .panes :global(pre) {
+    height: 100%;
+  }
+
+  .panes :global(figure) {
+    grid-template-rows: auto 1fr;
+  }
+
+  .panes :global(.expressive-code pre > code) {
+    font-size: 0.8125rem;
+  }
+
+  .compare,
+  .highlights {
+    border-top: 1px solid var(--sl-color-gray-6);
+  }
+
+  dl {
+    margin-top: 2rem;
+  }
+
+  dl div {
+    display: grid;
+    gap: 0.375rem 2rem;
+    padding-block: 1.25rem;
+    border-top: 1px solid var(--sl-color-gray-6);
+  }
+
+  dl div:first-child {
+    border-top: 0;
+    padding-top: 0;
+  }
+
+  dt {
+    font-size: 1.25rem;
+    line-height: 1.35;
+    text-wrap: balance;
+  }
+
+  dd {
+    max-width: 42rem;
+  }
+
+  .status {
+    margin-top: 1rem;
+    padding: 1.25rem 1.5rem;
+    border-radius: 4px;
+    background: var(--surface);
+    font-size: 0.9375rem;
+    scroll-margin-top: 2rem;
+  }
+
+  .home .status :global(a) {
+    color: var(--link-on-surface);
+  }
+
+  .status :global(strong) {
+    color: var(--sl-color-white);
+  }
+
+  .guide ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+    gap: 1.75rem 2.5rem;
+    margin-top: 2rem;
+    padding: 0;
+    list-style: none;
+  }
+
+  .home .guide li > a {
+    display: block;
+    color: var(--sl-color-white);
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  .home .guide li > a:hover {
+    color: var(--sl-color-text-accent);
+    text-decoration: underline;
+  }
+
+  .guide li span {
+    color: var(--sl-color-gray-3);
+    font-size: 0.9375rem;
+    line-height: 1.5;
+  }
+
+  /* At the right where there is room, on a line of its own where there is not. */
+  .maintainer {
+    margin-inline-start: auto;
+  }
+
+  @media (max-width: 63.99rem) {
+    .maintainer {
+      flex-basis: 100%;
+    }
+  }
+
+  footer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1.75rem;
+    padding-block: 2rem 3rem;
+    border-top: 1px solid var(--sl-color-gray-6);
+    font-size: 0.9375rem;
+  }
+
+  .home footer a {
+    color: var(--sl-color-gray-3);
+  }
+
+  .home footer a:hover {
+    color: var(--sl-color-white);
+  }
+
+  @media (min-width: 56rem) {
+    .opening {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 30rem);
+      gap: 4rem;
+      align-items: start;
+    }
+
+    .panes {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    dl div {
+      grid-template-columns: 22rem 1fr;
+      align-items: baseline;
+    }
+  }
+</style>

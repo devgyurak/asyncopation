@@ -1,0 +1,6 @@
+---
+import Home from './Home.astro';
+import NotFound from './NotFound.astro';
+---
+
+{Astro.locals.starlightRoute.entry.id === '404' ? <NotFound /> : <Home />}

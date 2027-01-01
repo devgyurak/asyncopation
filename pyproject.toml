@@ -29,7 +29,8 @@ classifiers = [
 dependencies = ["django>=6.1.4,<6.2", "asgiref>=3.13"]
 
 [project.urls]
-Documentation = "https://github.com/devgyurak/asyncopation#guide"
+Homepage = "https://asyncopation.devgyurak.com"
+Documentation = "https://asyncopation.devgyurak.com/setup/"
 Repository = "https://github.com/devgyurak/asyncopation"
 Issues = "https://github.com/devgyurak/asyncopation/issues"
 Changelog = "https://github.com/devgyurak/asyncopation/blob/main/CHANGELOG.md"

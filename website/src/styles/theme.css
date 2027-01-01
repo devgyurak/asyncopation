@@ -1,0 +1,380 @@
+/* Fonts of the system for the time before the web fonts arrive, made as wide as these: the text keeps its lines, and
+   nothing moves under the reader. A Korean letter is 0.892 em wide in IBM Plex Sans KR, 0.865 in Apple's font and
+   0.92 in the others. The width of Arial is the one of the text of the guide. */
+@font-face {
+  font-family: 'Latin System';
+  font-weight: 400;
+  size-adjust: 100.52%;
+  src:
+    local('Arial'),
+    local('ArialMT'),
+    local('Liberation Sans'),
+    local('Arimo');
+}
+
+@font-face {
+  font-family: 'Latin System';
+  font-weight: 600;
+  size-adjust: 96.59%;
+  src:
+    local('Arial Bold'),
+    local('Arial-BoldMT'),
+    local('Liberation Sans Bold'),
+    local('Arimo Bold');
+}
+
+@font-face {
+  font-family: 'Consolas Wide';
+  font-weight: 400;
+  size-adjust: 109.13%;
+  src:
+    local('Consolas');
+}
+
+@font-face {
+  font-family: 'Korean Apple';
+  font-weight: 400;
+  size-adjust: 103.12%;
+  src:
+    local('Apple SD Gothic Neo Regular'),
+    local('AppleSDGothicNeo-Regular');
+  unicode-range: U+1100-11FF, U+3130-318F, U+AC00-D7AF;
+}
+
+@font-face {
+  font-family: 'Korean Apple';
+  font-weight: 600;
+  size-adjust: 103.12%;
+  src:
+    local('Apple SD Gothic Neo SemiBold'),
+    local('AppleSDGothicNeo-SemiBold');
+  unicode-range: U+1100-11FF, U+3130-318F, U+AC00-D7AF;
+}
+
+@font-face {
+  font-family: 'Korean System';
+  font-weight: 400;
+  size-adjust: 96.96%;
+  src:
+    local('Malgun Gothic'),
+    local('MalgunGothic'),
+    local('Noto Sans CJK KR'),
+    local('NotoSansCJKkr-Regular'),
+    local('Noto Sans KR');
+  unicode-range: U+1100-11FF, U+3130-318F, U+AC00-D7AF;
+}
+
+@font-face {
+  font-family: 'Korean System';
+  font-weight: 600;
+  size-adjust: 96.96%;
+  src:
+    local('Malgun Gothic Bold'),
+    local('MalgunGothicBold'),
+    local('Noto Sans CJK KR Bold'),
+    local('NotoSansCJKkr-Bold'),
+    local('Noto Sans KR Bold');
+  unicode-range: U+1100-11FF, U+3130-318F, U+AC00-D7AF;
+}
+
+/* Colours: branding/README.md and the greys of docs/images/gather-*.svg. Green marks Asyncopation, links and the
+   current place, and nothing else. */
+:root {
+  --korean: 'IBM Plex Sans KR', 'Korean Apple', 'Korean System';
+  --sl-font: 'IBM Plex Sans Variable', 'Latin System', var(--korean);
+  --sl-font-mono: 'IBM Plex Mono', Menlo, 'Consolas Wide', 'Liberation Mono', 'Courier New', var(--korean);
+
+  --sl-color-white: #ffffff;
+  --sl-color-gray-1: #f0f2f5;
+  --sl-color-gray-2: #cdd2d9;
+  --sl-color-gray-3: #9198a1;
+  --sl-color-gray-4: #6b7480;
+  --sl-color-gray-5: #3d444d;
+  --sl-color-gray-6: #2a2c37;
+  --sl-color-black: #17171f;
+  --sl-color-accent-low: #17171f;
+  --sl-color-accent: #44b78b;
+  --sl-color-accent-high: #44b78b;
+  --sl-color-bg-nav: var(--sl-color-black);
+  --sl-color-bg-sidebar: var(--sl-color-black);
+  --sl-color-bg-inline-code: #2a2c37;
+  --sl-color-hairline-shade: var(--sl-color-gray-6);
+
+  --surface: #1f2029;
+  --bar: #4a515b;
+  --bar-text: #f0f2f5;
+  --late: #44b78b;
+  --late-text: #17171f;
+  --link-on-surface: #44b78b;
+  --changed-line: #44b78b2e;
+
+  --sl-text-h1: 2.25rem;
+  --sl-text-h2: 1.625rem;
+  --sl-text-h3: 1.25rem;
+  --sl-text-h4: 1.0625rem;
+  --sl-line-height: 1.7;
+  --sl-content-width: 46rem;
+  --sl-sidebar-width: 17.5rem;
+}
+
+:root[data-theme='light'] {
+  --sl-color-white: #17171f;
+  --sl-color-gray-1: #17171f;
+  --sl-color-gray-2: #333843;
+  --sl-color-gray-3: #59636e;
+  --sl-color-gray-4: #868e98;
+  --sl-color-gray-5: #d5d8de;
+  --sl-color-gray-6: #eceef1;
+  --sl-color-gray-7: #f6f7f9;
+  --sl-color-black: #ffffff;
+  --sl-color-accent-low: #e3f1eb;
+  --sl-color-accent: #12855a;
+  --sl-color-accent-high: #0c5c3e;
+  --sl-color-bg-nav: #ffffff;
+  --sl-color-bg-inline-code: #eceef1;
+
+  --surface: #f6f7f9;
+  --bar: #c3c8cf;
+  --bar-text: #17171f;
+  --late: #12855a;
+  --late-text: #ffffff;
+  /* Off-beat Green has 4.3:1 on the surface, and text needs 4.5:1. */
+  --link-on-surface: #0c5c3e;
+  --changed-line: #12855a24;
+}
+
+@media (min-width: 50em) {
+  :root {
+    --sl-text-h1: 2.75rem;
+    --sl-text-h2: 1.75rem;
+    --sl-text-h3: 1.3125rem;
+    --sl-text-h4: 1.0625rem;
+    --sl-content-pad-x: 1.5rem;
+  }
+}
+
+/* A tablet: the menu leaves more of the width to the text. */
+@media (min-width: 50em) and (max-width: 64em) {
+  :root {
+    --sl-sidebar-width: 15rem;
+  }
+}
+
+/* A phone: the same header on every page, with targets of 44 px. */
+@media (max-width: 49.99em) {
+  :root {
+    --sl-menu-button-size: 2.75rem;
+    --sl-sidebar-pad-x: 0.5rem;
+  }
+
+  .header {
+    padding-inline-end: calc(var(--sl-nav-pad-x) + 2rem);
+  }
+
+  button.sl-menu-button,
+  :root[data-theme='light'] button.sl-menu-button {
+    inset-inline-end: calc(var(--sl-nav-pad-x) - 0.75rem);
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border-radius: 4px;
+    background: none;
+    font-size: 1.25rem;
+    color: var(--sl-color-white);
+    box-shadow: none;
+  }
+
+  /* Theme and language stay in sight under the list of pages. */
+  .sidebar-content > :has(> .mobile-preferences) {
+    position: sticky;
+    bottom: 0;
+    margin-top: auto;
+    background: var(--sl-color-black);
+  }
+
+  .mobile-preferences {
+    align-items: center;
+    padding-inline: 0.5rem;
+  }
+
+  .mobile-preferences .social-icons {
+    padding: 0;
+  }
+
+  .mobile-preferences .social-icons a {
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    margin: 0 0 0 -0.75rem;
+    padding: 0;
+    color: var(--sl-color-gray-3);
+  }
+
+  .mobile-preferences theme-select button {
+    width: 2.75rem;
+  }
+
+  .sidebar-content ul.top-level a {
+    padding-block: 0.5rem;
+  }
+}
+
+:lang(ko) {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+::selection {
+  background: var(--late);
+  color: var(--late-text);
+}
+
+:focus-visible {
+  outline: 2px solid var(--late);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+/* Documents */
+.content-panel h1 {
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+.sl-markdown-content :is(h2, h3, h4):not(:where(.not-content *)) {
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+}
+
+.sl-markdown-content h2:not(:where(.not-content *)) {
+  margin-top: 3rem;
+}
+
+.sl-markdown-content :is(p, li):not(:where(.not-content *)) {
+  text-wrap: pretty;
+}
+
+.sl-markdown-content a:not(:where(.not-content *)) {
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 1px;
+}
+
+.sl-markdown-content code:not(:where(.not-content *)) {
+  border-radius: 3px;
+}
+
+.sl-markdown-content th:not(:where(.not-content *)) {
+  font-weight: 600;
+}
+
+.starlight-aside {
+  --sl-color-asides-border: var(--sl-color-gray-4);
+  --sl-color-asides-text-accent: var(--sl-color-white);
+  border-inline-start: 0;
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--sl-color-gray-1);
+}
+
+.sl-markdown-content a code:not(:where(.not-content *)) {
+  color: var(--link-on-surface);
+}
+
+/* Starlight sets these two per code theme, which a setting in astro.config.mjs cannot change. */
+.expressive-code .ec-line.mark {
+  --tmLineBgCol: var(--changed-line);
+}
+
+.expressive-code .ec-line.mark .code {
+  --ecLineBrdCol: transparent;
+}
+
+/* A code block that goes on to the right fades out there, until it is scrolled to its end. */
+.expressive-code pre::after {
+  content: '';
+  position: sticky;
+  inset-inline-end: 0;
+  flex: none;
+  width: 3rem;
+  margin-inline-start: -3rem;
+  background: linear-gradient(to right, transparent, var(--surface));
+  opacity: 0;
+  pointer-events: none;
+  animation: more-code linear;
+}
+
+/* In a rule of its own: in one rule the build joins the two into an `animation` that browsers reject. */
+@supports (animation-timeline: scroll()) {
+  .expressive-code pre::after {
+    animation-timeline: scroll(nearest inline);
+  }
+}
+
+@keyframes more-code {
+  0%,
+  90% {
+    opacity: 1;
+  }
+}
+
+code.unbroken {
+  white-space: nowrap;
+}
+
+/* The notice that release notes are in English only: information, not a warning. */
+.content-panel p:has(> svg):not(.sl-markdown-content *) {
+  border-color: transparent;
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--sl-color-gray-2);
+}
+
+.content-panel p:not(.sl-markdown-content *) > svg {
+  display: none;
+}
+
+.pagination-links a {
+  box-shadow: none;
+}
+
+.pagination-links a,
+site-search button[data-open-modal],
+site-search .dialog-frame,
+site-search dialog,
+site-search button[data-close-modal],
+mobile-starlight-toc .toggle {
+  border-radius: 4px;
+}
+
+#starlight__search input:focus-visible {
+  outline: 0;
+}
+
+/* The current page in the menu: the late beat of the logo */
+.sidebar-content .group-label {
+  font-size: var(--sl-text-sm);
+}
+
+.sidebar-content ul.top-level a {
+  position: relative;
+  border-radius: 3px;
+}
+
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:is(:hover, :focus) {
+  background: none;
+  color: var(--sl-color-white);
+  font-weight: 600;
+}
+
+.sidebar-content a[aria-current='page']::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: -0.625rem;
+  top: calc(50% - 4px);
+  width: 14px;
+  height: 8px;
+  background: var(--late);
+  clip-path: polygon(3.3px 0, 100% 0, calc(100% - 3.3px) 100%, 0 100%);
+}

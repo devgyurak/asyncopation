@@ -1,0 +1,46 @@
+---
+import Default from '@astrojs/starlight/components/Head.astro';
+import site from '../generated/site.json';
+import mono from '@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2?url&no-inline';
+import sans from '@fontsource-variable/ibm-plex-sans/files/ibm-plex-sans-latin-wght-normal.woff2?url&no-inline';
+import regular from '@fontsource/ibm-plex-sans-kr/400.css?url&no-inline';
+import semibold from '@fontsource/ibm-plex-sans-kr/600.css?url&no-inline';
+
+const { entry, lang } = Astro.locals.starlightRoute;
+const share = new URL('/share.png', Astro.site).href;
+const korean = lang === 'ko';
+const home = entry.data.template === 'splash' && entry.id !== '404';
+const owner = site.repository.slice(0, site.repository.lastIndexOf('/'));
+const about = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    { '@type': 'WebSite', name: 'Asyncopation', alternateName: 'django-asyncopation', url: new URL('/', Astro.site).href },
+    {
+      '@type': 'SoftwareSourceCode',
+      name: 'Asyncopation',
+      description: entry.data.description,
+      url: new URL('/', Astro.site).href,
+      codeRepository: site.repository,
+      programmingLanguage: 'Python',
+      license: 'https://spdx.org/licenses/BSD-3-Clause.html',
+      version: site.releases[0]!.version,
+      author: { '@type': 'Person', name: owner.slice(owner.lastIndexOf('/') + 1), url: owner },
+    },
+  ],
+};
+---
+
+<Default />
+{[sans, mono].map((href) => <link rel="preload" {href} as="font" type="font/woff2" crossorigin />)}
+<link rel="icon" href="/favicon.ico" sizes="32x32" />
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+<meta property="og:image" content={share} />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="Asyncopation: truly asynchronous execution for the Django ORM" />
+<meta name="twitter:image" content={share} />
+<link rel="manifest" href="/site.webmanifest" />
+<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)" />
+<meta name="theme-color" content="#17171F" media="(prefers-color-scheme: dark)" />
+{home && <script is:inline type="application/ld+json" set:html={JSON.stringify(about).replaceAll('<', '\\u003c')} />}
+{korean && [regular, semibold].map((href) => <link rel="stylesheet" href={href} />)}

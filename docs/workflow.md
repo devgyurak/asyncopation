@@ -107,7 +107,8 @@ runs the integration suite on Oracle Database Free 23, in two halves (ADR-0024).
 | Correctness | pytest differential tests on 4 backends (Oracle: `make test-oracle`; 23 for every PR in `ci.yml`, 21 every night in `oracle.yml`, on Python 3.15); `compose_sql` also against the pure-Python psycopg; the drift suite (`tests/unit/django_drift`) and the MySQL wrapper unit tests (`tests/unit/compile`, which include the "no `MySQLdb` loaded" subprocess checks) also in the integration job, where mysqlclient is installed and `ASYNCOPATION_REQUIRE_MYSQLDB=1` turns the skipped MySQL wrapper drift test into a failure; the unit tests (`tests/unit`) also on Python 3.12, 3.14 and 3.15, in the integration job's PostgreSQL legs (the `check` job runs them on the default Python) | `make test-int`, `make test-compose-python`, `make test-unit`, CI matrix |
 | Upstream drift | `tests/unit/django_drift` (ledger, asgiref pin) | `make test-unit`, CI; the `django-main` canary job runs it (minus `django_pin` tests) together with `tests/unit/compile` (mysqlclient installed, `ASYNCOPATION_REQUIRE_MYSQLDB=1`; the steps `django-drift` / `integration-drift` in `ci.yml` are found by id and compared whole, except `name`, by `test_pin_marker.py`), the rest of `tests/unit` and `tests/integration` against Django main |
 | End to end | uvicorn + httpx | `make test-e2e`, CI (PostgreSQL, MySQL, MariaDB and Oracle 23, each on Python 3.13 and 3.15; Oracle 21 every night) |
-| Security | Trivy: known vulnerabilities in `uv.lock`, Dockerfile mistakes, secrets (HIGH and CRITICAL fail; `trivy.yaml`) | `make trivy`, CI (`trivy.yml`: every PR and push, and `develop` weekly) |
+| Security | Trivy: known vulnerabilities in `uv.lock` and `website/package-lock.json`, Dockerfile mistakes, secrets (HIGH and CRITICAL fail; `trivy.yaml`) | `make trivy`, CI (`trivy.yml`: every PR and push, and `develop` weekly) |
+| Website | builds with every page, text and link, for changes to `website/`, `docs/guide`, `branding/`, the READMEs or the CHANGELOG | `make website`, CI (`website.yml`, section 9) |
 | Performance | micro + k6 harness | `make bench-micro` / `make bench`, CI (manual / nightly) |
 | Branch flow | GitHub settings and rulesets + `branch-policy.yml` + `pr-target.yml` + `CODEOWNERS` | every push, PR and tag |
 
@@ -166,7 +167,7 @@ The tag starts `.github/workflows/release.yml`. It stops unless the tag is a ver
 version from the tag (`pyproject.toml` keeps `0.0.0`), points the README's relative links at the files of the tag (PyPI shows it
 without the repository), builds, installs the wheel once with all three drivers, publishes to
 PyPI, and creates the GitHub release: the CHANGELOG section, then the merged pull requests by label
-(`.github/release.yml`).
+(`.github/release.yml`). After the upload to PyPI it also starts the update of the website (section 9).
 
 **Once, before the first release** (done on 2026-12-26), in this order:
 1. On GitHub, create the environment `pypi`, require the maintainer's review and allow only tags `v*`. GitHub
@@ -179,3 +180,30 @@ approving it.
 
 The tag ruleset (section 2) has been in place since 2026-12-26. The checks above run from the tagged commit's own
 copy of the workflow, so without the ruleset whoever can push a tag could tag a commit that lacks them.
+
+## 9. Website
+
+[asyncopation.devgyurak.com](https://asyncopation.devgyurak.com/) is built with [Astro](https://astro.build) and
+[Starlight](https://starlight.astro.build) in `website/` and published as static files on Cloudflare Workers.
+
+**Sources.** `docs/guide`, `CHANGELOG.md`, the READMEs and `branding/` stay the only sources.
+`website/scripts/content.mjs` makes the pages from them when the site is built, and git ignores what it writes. The few
+texts that are in none of them, such as the descriptions for search engines, are in `website/texts/site.md` and its
+translations. The build fails on a link or an anchor that leads nowhere, on a README whose form the landing page cannot
+read, and on a new guide that has no description there or no place in the menu (`website/astro.config.mjs`).
+
+**Look at it.** `make website`, then `make website-dev` for http://localhost:4321. Search works only in the built site:
+`cd website && npm run preview`.
+
+**Publishing.** `.github/workflows/website.yml` publishes the documents of a release, not those of `develop`. A release
+starts it for its tag, except an alpha, beta or release candidate. It is a run of its own: when it fails, the release stays
+as it is. To repeat it, or to publish a change of `website/` between two releases:
+`gh workflow run website.yml --ref develop -f tag=vX.Y.Z`, with the tag of the last release.
+
+**Once, before the first publication.** Create the GitHub environment `website`, allow only the branch `develop` and tags
+`v*`, and add the secrets `CLOUDFLARE_API_TOKEN` (template "Edit Cloudflare Workers", limited to the account and the zone
+`devgyurak.com`) and `CLOUDFLARE_ACCOUNT_ID` to it.
+
+**Packages.** Trivy checks `website/package-lock.json`. Update with `npm update` in `website/`; `overrides` in
+`package.json` holds fixed versions of packages that Astro and wrangler still ask for in a vulnerable one. Remove an entry
+when they no longer do.

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/workflow.md source-sha256=557350abe988 -->
+<!-- i18n: source=docs/workflow.md source-sha256=b188b293be39 -->
 # 에이전트 개발 워크플로
 
 원문(영어): [workflow.md](workflow.md)
@@ -106,7 +106,8 @@ bypass 머지도 검사된다. 그중 `proxy` 잡(PgBouncer와 ProxySQL 뒤에�
 | 정합성 | 4개 백엔드에서 pytest 차등 테스트(Oracle은 `make test-oracle`. 23은 `ci.yml`에서 PR마다, 21은 `oracle.yml`에서 매일 밤 Python 3.15로), `compose_sql`은 순수 Python psycopg로도, drift 스위트(`tests/unit/django_drift`)와 MySQL wrapper 단위 테스트(`tests/unit/compile`, "`MySQLdb`가 로드되지 않음"을 확인하는 subprocess 검사 포함)는 mysqlclient가 설치된 integration job에서도 실행하며 `ASYNCOPATION_REQUIRE_MYSQLDB=1`이면 건너뛰던 MySQL wrapper drift 테스트가 실패로 바뀐다; 단위 테스트(`tests/unit`)는 integration job의 PostgreSQL 칸에서 Python 3.12, 3.14, 3.15로도 실행(`check` job은 기본 Python으로 실행) | `make test-int`, `make test-compose-python`, `make test-unit`, CI 매트릭스 |
 | 업스트림 drift | `tests/unit/django_drift` (ledger, asgiref 핀) | `make test-unit`, CI; `django-main` canary job이 `django_pin` 테스트를 제외하고 이를 `tests/unit/compile`(mysqlclient 설치, `ASYNCOPATION_REQUIRE_MYSQLDB=1`; `ci.yml`의 step `django-drift` / `integration-drift`는 `test_pin_marker.py`가 id로 찾아 `name`을 제외하고 통째로 비교)과 함께 실행하고, 나머지 `tests/unit`과 `tests/integration`도 Django main에서 실행 |
 | E2E | uvicorn + httpx | `make test-e2e`, CI (PostgreSQL, MySQL, MariaDB, Oracle 23을 각각 Python 3.13과 3.15로; Oracle 21은 매일 밤) |
-| 보안 | Trivy: `uv.lock`의 알려진 취약점, Dockerfile 실수, 비밀 값 (HIGH와 CRITICAL이면 실패; `trivy.yaml`) | `make trivy`, CI (`trivy.yml`: 모든 PR과 푸시, `develop`은 매주) |
+| 보안 | Trivy: `uv.lock`과 `website/package-lock.json`의 알려진 취약점, Dockerfile 실수, 비밀 값 (HIGH와 CRITICAL이면 실패; `trivy.yaml`) | `make trivy`, CI (`trivy.yml`: 모든 PR과 푸시, `develop`은 매주) |
+| 웹사이트 | 모든 페이지, 문구, 링크를 갖춰 빌드되는지. `website/`, `docs/guide`, `branding/`, README, CHANGELOG가 바뀔 때 | `make website`, CI (`website.yml`, 9절) |
 | 성능 | micro + k6 하네스 | `make bench-micro` / `make bench`, CI (수동 / 야간) |
 | 브랜치 흐름 | GitHub 설정과 ruleset + `branch-policy.yml` + `pr-target.yml` + `CODEOWNERS` | 모든 푸시, PR, 태그 |
 
@@ -160,7 +161,8 @@ API를 깰 수 있고, 그때는 CHANGELOG의 **Breaking** 항목에 적는다. 
 거기서 CI를 통과했고, CHANGELOG에 해당 섹션이 있어야 진행한다(`tools/release.py`). 그다음 태그에서 버전을
 정하고(`pyproject.toml`은 `0.0.0` 그대로), README의 상대 링크가 그 태그의 파일을 가리키게 바꾸고(PyPI는 저장소 없이
 README만 보여준다), 빌드하고, wheel을 세 드라이버와 함께 한 번 설치해 보고, PyPI에 올린 뒤 GitHub
-릴리스를 만든다. 릴리스 본문은 CHANGELOG 섹션과 라벨별 머지된 PR 목록이다(`.github/release.yml`).
+릴리스를 만든다. 릴리스 본문은 CHANGELOG 섹션과 라벨별 머지된 PR 목록이다(`.github/release.yml`). PyPI에 올린 뒤에는
+웹사이트 갱신도 시작한다(9절).
 
 **첫 릴리스 전에 한 번**(2026-12-26에 마쳤다), 다음 순서로:
 1. GitHub에서 `pypi` 환경을 만들어 메인테이너의 검토를 필수로 걸고 `v*` 태그만 허용한다. 환경이 없으면
@@ -173,3 +175,30 @@ README만 보여준다), 빌드하고, wheel을 세 드라이버와 함께 한 �
 
 태그 ruleset(2절)은 2026-12-26부터 적용돼 있다. 위의 검사는 태그가 가리키는 커밋에 들어 있는 워크플로로 실행되기
 때문에, 이 ruleset이 없으면 태그를 푸시할 수 있는 사람이 검사를 뺀 커밋에 태그를 달 수 있다.
+
+## 9. 웹사이트
+
+[asyncopation.devgyurak.com](https://asyncopation.devgyurak.com/ko/)은 `website/`에서 [Astro](https://astro.build)와
+[Starlight](https://starlight.astro.build)로 빌드하고, Cloudflare Workers에 정적 파일로 올린다.
+
+**원본.** 원본은 지금처럼 `docs/guide`, `CHANGELOG.md`, README, `branding/`뿐이다. 사이트를 빌드할 때
+`website/scripts/content.mjs`가 여기서 페이지를 만들고, 만들어진 파일은 git이 무시한다. 검색 엔진용 설명처럼 이
+문서들에 없는 몇 가지 문구는 `website/texts/site.md`와 그 번역에 있다. 링크나 앵커가 가리키는 곳이 없을 때, 첫
+화면이 읽을 수 없는 형태로 README가 바뀌었을 때, 새 가이드의 설명이 이 파일에 없거나 메뉴
+(`website/astro.config.mjs`)에 자리가 없을 때 빌드가 실패한다.
+
+**확인.** `make website`를 실행한 뒤 `make website-dev`로 http://localhost:4321 을 연다. 검색은 빌드한 사이트에서만
+된다: `cd website && npm run preview`.
+
+**배포.** `.github/workflows/website.yml`은 `develop`이 아니라 릴리스의 문서를 올린다. 릴리스가 자기 태그로 이
+워크플로를 시작하며, 알파, 베타, 릴리스 후보는 제외한다. 별도의 실행이라서 실패해도 릴리스는 그대로다. 다시
+실행하거나 릴리스 사이에 `website/`의 변경을 올리려면 마지막 릴리스의 태그로
+`gh workflow run website.yml --ref develop -f tag=vX.Y.Z`를 실행한다.
+
+**첫 배포 전에 한 번.** GitHub에 `website` 환경을 만들어 `develop` 브랜치와 `v*` 태그만 허용하고, 비밀 값
+`CLOUDFLARE_API_TOKEN`("Edit Cloudflare Workers" 템플릿, 해당 계정과 `devgyurak.com` 영역으로 제한)과
+`CLOUDFLARE_ACCOUNT_ID`를 넣는다.
+
+**패키지.** `website/package-lock.json`은 Trivy가 검사한다. 업데이트는 `website/`에서 `npm update`로 한다.
+`package.json`의 `overrides`는 Astro와 wrangler가 아직 취약한 버전을 요구하는 패키지를 고쳐진 버전으로 묶어 둔다. 더
+필요 없어진 항목은 지운다.

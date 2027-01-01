@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-sha256=be63bef9e7cd -->
+<!-- i18n: source=README.md source-sha256=c1bc03a8c558 -->
 <div align="center">
 
 <p>
@@ -10,7 +10,7 @@
 
 **Execução realmente assíncrona para o ORM do Django**
 
-[Início rápido](#início-rápido) · [Guia](#guia) · [Como migrar do ORM assíncrono do Django](docs/guide/migration-PT.md) · [Referência da API](docs/guide/reference-PT.md) · [English](README.md) · [Espanhol](README-ES.md) · [Coreano](README-KO.md)
+[Site](https://asyncopation.devgyurak.com/pt/) · [Início rápido](#início-rápido) · [Guia](#guia) · [Como migrar do ORM assíncrono do Django](docs/guide/migration-PT.md) · [Referência da API](docs/guide/reference-PT.md) · [English](README.md) · [Espanhol](README-ES.md) · [Coreano](README-KO.md)
 
 [![CI](https://github.com/devgyurak/asyncopation/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/devgyurak/asyncopation/actions/workflows/ci.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-4A515B)](pyproject.toml)
@@ -134,6 +134,8 @@ consultar sem você saber: `book.author` precisa de `select_related("author")` o
 > o Asyncopation: use `RollbackTestCase` ([testes](docs/guide/testing-PT.md)).
 
 ## Guia
+
+O guia também está em **[asyncopation.devgyurak.com](https://asyncopation.devgyurak.com/pt/)**, com busca.
 
 | Página | |
 |---|---|

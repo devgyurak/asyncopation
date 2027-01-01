@@ -123,3 +123,22 @@ jobs:
           case "$VERSION" in *a*|*b*|*rc*) kind=--prerelease ;; *) kind=--latest ;; esac
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag "$kind" \
             --title "$GITHUB_REF_NAME" --notes-file notes/notes.md --generate-notes
+
+  website:
+    name: start the update of the website
+    needs: [build, pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      # A run of its own, without the secret of the site in this workflow: when it fails, the release stays as it
+      # is, and the run can be repeated. The site shows the last final version.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          case "$VERSION" in
+            *a*|*b*|*rc*) echo "$VERSION is no final version: the site stays as it is" ;;
+            *) gh workflow run website.yml --ref "$GITHUB_REF_NAME" -f tag="$GITHUB_REF_NAME" ;;
+          esac

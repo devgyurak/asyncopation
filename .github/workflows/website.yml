@@ -1,0 +1,101 @@
+name: Website
+
+# https://asyncopation.devgyurak.com (docs/workflow.md "Website"). A pull request builds the site and checks its
+# links. Started for a tag, it publishes the documents of that tag with `website/` of the branch or tag that the run
+# is on: release.yml starts it after the upload to PyPI, and it can be started by hand to repeat it.
+# The actions are pinned to commits: this workflow can publish.
+on:
+  pull_request:
+    paths:
+      - "website/**"
+      - "docs/guide/**"
+      - "CHANGELOG.md"
+      - "README*.md"
+      - "branding/**"
+      - ".github/workflows/website.yml"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: the release whose documents the site shows, such as v0.2.0
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  ASTRO_TELEMETRY_DISABLED: "1"
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  build:
+    name: build the site, check its links
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+        with:
+          persist-credentials: false
+      - name: the tag is a release
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$TAG' is not a release tag: vX.Y.Z"; exit 1; }
+      - name: the documents of the tag
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          path: documents
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+        working-directory: website
+      - run: npm run build
+        working-directory: website
+        env:
+          DOCS_ROOT: ${{ inputs.tag && format('{0}/documents', github.workspace) || github.workspace }}
+          DOCS_REF: ${{ inputs.tag || 'develop' }}
+      - name: the configuration for Cloudflare is valid
+        run: npx wrangler deploy --dry-run
+        working-directory: website
+      - if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: site
+          path: website/dist/
+          if-no-files-found: error
+
+  deploy:
+    name: publish on Cloudflare
+    needs: build
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: website
+    environment:
+      name: website
+      url: https://asyncopation.devgyurak.com/
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+        working-directory: website
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0  # v5
+        with:
+          name: site
+          path: website/dist/
+      - run: npx wrangler deploy
+        working-directory: website
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

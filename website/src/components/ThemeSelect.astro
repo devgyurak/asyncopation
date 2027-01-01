@@ -1,0 +1,81 @@
+---
+import { Icon } from '@astrojs/starlight/components';
+
+const t = Astro.locals.t;
+const choices = [
+  { value: 'light', icon: 'sun', label: t('themeSelect.light') },
+  { value: 'dark', icon: 'moon', label: t('themeSelect.dark') },
+  { value: 'auto', icon: 'laptop', label: t('themeSelect.auto') },
+] as const;
+---
+
+<theme-select role="group" aria-label={t('themeSelect.accessibleLabel')}>
+  {
+    choices.map(({ value, icon, label }) => (
+      <button type="button" value={value} aria-label={label} title={label}>
+        <Icon name={icon} size="1rem" />
+      </button>
+    ))
+  }
+</theme-select>
+
+<script>
+  declare global {
+    interface Window {
+      chooseTheme(choice: string): void;
+    }
+  }
+
+  class ThemeSelect extends HTMLElement {
+    connectedCallback() {
+      const buttons = [...this.querySelectorAll('button')];
+      const update = () => {
+        const choice = document.documentElement.dataset.themeChoice;
+        buttons.forEach((button) => button.setAttribute('aria-pressed', String(button.value === choice)));
+      };
+      buttons.forEach((button) => button.addEventListener('click', () => window.chooseTheme(button.value)));
+      addEventListener('theme-shown', update);
+      update();
+    }
+  }
+  customElements.define('theme-select', ThemeSelect);
+</script>
+
+<style>
+  theme-select {
+    display: inline-flex;
+    height: var(--control, 2.75rem);
+    padding: 2px;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 4px;
+  }
+
+  button {
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 100%;
+    border: 0;
+    border-radius: 2px;
+    background: none;
+    color: var(--sl-color-gray-3);
+    cursor: pointer;
+  }
+
+  button:hover {
+    color: var(--sl-color-white);
+  }
+
+  :global([data-theme-choice='light']) button[value='light'],
+  :global([data-theme-choice='dark']) button[value='dark'],
+  :global([data-theme-choice='auto']) button[value='auto'] {
+    background: var(--sl-color-gray-6);
+    color: var(--sl-color-white);
+  }
+
+  @media (pointer: coarse) {
+    button {
+      width: 2.5rem;
+    }
+  }
+</style>

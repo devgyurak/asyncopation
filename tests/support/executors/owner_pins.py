@@ -398,6 +398,41 @@ async def abandoned_task_holding_an_open_pin(env: ExecEnv) -> Abandoned:
 
 
 @dataclass(frozen=True)
+class KeptByTheHandler:
+    kept: list[str]
+    """What the exception handler was told about the tasks that it keeps."""
+    returned: bool
+    """The connection went back to the pool and ``_live_pins`` is empty, with the task still kept."""
+
+
+async def abandoned_task_kept_by_the_error_handler(env: ExecEnv) -> KeptByTheHandler:
+    """As `abandoned_task_holding_an_open_pin`, but the loop's exception handler keeps what it is told, the
+    task included, as an error reporter may. Since Python 3.15 the weak references to such a task live on."""
+    entered = asyncio.Event()
+
+    async def abandoned() -> None:
+        manager = pin(DEFAULT)
+        await manager.__aenter__()
+        entered.set()
+        await asyncio.Event().wait()
+
+    loop = asyncio.get_running_loop()
+    previous = loop.get_exception_handler()
+    told: list[dict[str, Any]] = []
+    loop.set_exception_handler(lambda _loop, context: told.append(context))
+    try:
+        task = asyncio.create_task(abandoned())
+        await entered.wait()
+        del task
+        returned = await settle(
+            lambda: not executors._live_pins and registry.in_flight(DEFAULT) == 0
+        )
+    finally:
+        loop.set_exception_handler(previous)
+    return KeptByTheHandler([context["message"] for context in told if "task" in context], returned)
+
+
+@dataclass(frozen=True)
 class ForeignEntry:
     """What the current task (no block of its own) makes of a ``_live_pins`` entry under its own
     Context's id that points at an open pin of a task that does not run in that Context."""

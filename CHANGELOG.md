@@ -4,6 +4,9 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Added
+- **Python 3.15** is supported. Nothing in the library had to change; the tests now run on it too (#179).
+
 ### Fixed
 - **MySQL and MariaDB: `setup()`, `LifespanApp` startup and the first query of a process that did not call `setup()` no longer wait forever for a server that accepts the connection and then stops answering.** `OPTIONS["connect_timeout"]` (10 seconds by default) now limits each connection that `open()` makes, one at a time: the first probe connection and each connection of `min_size`, from TCP and TLS through the greeting, the login, asyncmy's `sql_mode`, `init_command` and autocommit queries, and the probe's `mysql_server_data` query. When it expires the call raises `django.db.OperationalError`: number 2013 with a `Lost connection to MySQL server ...` message for a stalled greeting, login or query (on a server that accepts TCP and never answers, Django's connection raises the same class and number for the initial packet), and number 2003 when asyncmy's own TCP or TLS deadline fires first. The time of an `ASYNCOPATION["password"]` function is not counted and stays limited by the pool's `timeout`. A failure or cancellation aborts the transports of every connection it opened (including an established TLS connection, without waiting for close_notify), and a later `setup()` works (#177).
 

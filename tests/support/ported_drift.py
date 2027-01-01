@@ -69,6 +69,8 @@ _CONTENT_TYPES = "contrib/contenttypes/models.py"
 _ORACLE = "db/backends/oracle/base.py"
 # Python 3.13 leaves empty lists and `None` fields out of `ast.dump` unless asked.
 _DUMP_OPTIONS: dict[str, bool] = {"show_empty": True} if sys.version_info >= (3, 13) else {}
+# Python 3.15 says of every import statement whether it is a lazy one. A lazy import stays in the digest.
+_NOT_LAZY = ", is_lazy=0"
 
 type Pins = dict[tuple[str, str], tuple[str, ...]]
 
@@ -1193,6 +1195,7 @@ def function_digest(path: str, qualname: str, root: Path | None = None) -> str:
         found = _find(ast.parse(source.read_text("utf-8")), name) if source.is_file() else None
         if found is not None:
             dump = ast.dump(found, include_attributes=False, **_DUMP_OPTIONS)
+            dump = dump.replace(_NOT_LAZY, "")
             return hashlib.sha256(dump.encode()).hexdigest()[:16]
     return ABSENT
 

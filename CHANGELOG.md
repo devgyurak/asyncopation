@@ -4,15 +4,23 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.2.1] - 2027-01-02
+
+**A fix for MySQL and MariaDB, support for Python 3.15, and a website for the documentation.** Update if you use MySQL or MariaDB: a server that stopped answering could hold up the start of your application without end. If your server or your `init_command` is slow, read the entry under Changed first. Nothing changes in the library for PostgreSQL and Oracle.
+
+```bash
+pip install --upgrade "django-asyncopation[mysql]==0.2.1"  # or [postgresql], or [oracle]
+```
+
 ### Added
-- **A website for the documentation:** [asyncopation.devgyurak.com](https://asyncopation.devgyurak.com/), with the guide in English, Spanish, Korean and Portuguese, search, and the release notes (#182).
-- **Python 3.15** is supported. Nothing in the library had to change; the tests now run on it too (#179).
+- **A website for the documentation:** [asyncopation.devgyurak.com](https://asyncopation.devgyurak.com/), with the guide in English, Spanish, Korean and Portuguese, search, and the release notes (#182, #185).
+- **Python 3.15** is supported. Nothing in the library had to change; the tests now run on it too (#179, #183).
 
 ### Fixed
-- **MySQL and MariaDB: `setup()`, `LifespanApp` startup and the first query of a process that did not call `setup()` no longer wait forever for a server that accepts the connection and then stops answering.** `OPTIONS["connect_timeout"]` (10 seconds by default) now limits each connection that `open()` makes, one at a time: the first probe connection and each connection of `min_size`, from TCP and TLS through the greeting, the login, asyncmy's `sql_mode`, `init_command` and autocommit queries, and the probe's `mysql_server_data` query. When it expires the call raises `django.db.OperationalError`: number 2013 with a `Lost connection to MySQL server ...` message for a stalled greeting, login or query (on a server that accepts TCP and never answers, Django's connection raises the same class and number for the initial packet), and number 2003 when asyncmy's own TCP or TLS deadline fires first. The time of an `ASYNCOPATION["password"]` function is not counted and stays limited by the pool's `timeout`. A failure or cancellation aborts the transports of every connection it opened (including an established TLS connection, without waiting for close_notify), and a later `setup()` works (#177).
+- **MySQL and MariaDB: `setup()`, the start of `LifespanApp` and the first query of a process without `setup()` no longer wait forever for a server that accepts the connection and then stops answering.** `OPTIONS["connect_timeout"]`, 10 seconds by default, now limits each connection that they open, from TCP to the last query before the connection is ready. When the time is over, you get a `django.db.OperationalError`: number 2013 (`Lost connection to MySQL server ...`), or usually 2003 when no TCP connection was made. A TLS handshake that stalls can give either. The connections that were opened are closed at once, and a later `setup()` works. The time of an `ASYNCOPATION["password"]` function is not counted; the `timeout` of the pool limits it, as before ([guide](https://github.com/devgyurak/asyncopation/blob/v0.2.1/docs/guide/mysql.md#driver-and-options), #177, #181).
 
 ### Changed
-- **MySQL and MariaDB: `OPTIONS["connect_timeout"]` also covers `init_command` and the probe query of `setup()` (and of the first query).** A slow `init_command` or probe query that takes longer than `connect_timeout` now fails with `OperationalError` 2013, where Django's `connect_timeout` does not cover them; queries after `setup()` are not limited by it. Use server-side limits or `OPTIONS["read_timeout"]` for those. An `OPTIONS["password_creator"]` call is counted, unlike `ASYNCOPATION["password"]` (#177).
+- **MySQL and MariaDB: a login that takes longer than `connect_timeout` now fails** when `setup()` or the first query of a process without `setup()` opens the connection, also when the server is only slow. The limit is for the whole login: the answer of the server, your `init_command`, the query with which Asyncopation asks for the version and settings of the server, and an `OPTIONS["password_creator"]` call. Django's `connect_timeout` does not cover all of these. If your server or your `init_command` needs more than 10 seconds, raise `connect_timeout`. Later queries are not limited by it, and for a connection that the pool opens later the `timeout` of the pool counts, as before. `True` as the value is refused with a `ValueError`; it meant one second ([guide](https://github.com/devgyurak/asyncopation/blob/v0.2.1/docs/guide/mysql.md#driver-and-options), #177, #181).
 
 ## [0.2.0] - 2026-12-31
 

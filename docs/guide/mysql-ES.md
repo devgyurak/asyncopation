@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/mysql.md source-sha256=e04fb8795d5e -->
+<!-- i18n: source=docs/guide/mysql.md source-sha256=7b5632cce215 -->
 # MySQL y MariaDB
 
 > **Decide primero sobre `kill_on_cancel`.** Está desactivado por defecto. Cuando un cliente se desconecta mientras su solicitud espera un bloqueo, la
@@ -45,14 +45,15 @@ El plazo externo añade 50 ms para que el propio plazo TCP/TLS de asyncmy pueda 
 `django.db.OperationalError` número 2003 (`Can't connect to MySQL server ...`); si no, un saludo, inicio de sesión o
 consulta estancados lanzan `django.db.OperationalError` número 2013 con un mensaje `Lost connection to MySQL
 server ...` (con un servidor que acepta TCP y nunca responde, la conexión de Django lanza la misma clase y número
-para el paquete inicial; Django no tiene límite para estancamientos posteriores). No cuenta
+para el paquete inicial; Django no tiene límite para estancamientos posteriores). Un
+handshake TLS estancado puede dar cualquiera de los dos números. `True` y `False` como valor lanzan `ValueError`. No cuenta
 el tiempo de una función `ASYNCOPATION["password"]`; lo limita el `timeout` del pool (una llamada de
 `OPTIONS["password_creator"]` sí cuenta). A diferencia del `connect_timeout` de Django, el límite también cubre
 `init_command` y la consulta del sondeo: un `init_command` más lento que él ahora falla donde Django lo espera. Las consultas
 posteriores a `setup()` no las limita `connect_timeout`; usa límites del servidor (`max_statement_time`,
 `max_execution_time`, tiempos de espera de bloqueo) o `OPTIONS["read_timeout"]`, que limita cada respuesta del servidor.
-Las conexiones que un pool abre más tarde (cuando crece o reemplaza una) las limita el `timeout` del pool, no
-`connect_timeout`. Un inicio de sesión de `setup()` (o de la primera consulta de un proceso sin `setup()`) que falla
+Las conexiones que un pool abre más tarde (cuando crece o reemplaza una) las limita el `timeout` del pool;
+de `connect_timeout` solo quedan los límites propios de asyncmy para la conexión TCP y el handshake TLS. Un inicio de sesión de `setup()` (o de la primera consulta de un proceso sin `setup()`) que falla
 o se cancela aborta su transporte al instante, también tras TLS. asyncmy cierra de forma ordenada una conexión
 fallida o cancelada que un pool abre después, así que por TLS un servidor silencioso puede conservarla hasta el
 tiempo de espera de cierre (30 segundos).

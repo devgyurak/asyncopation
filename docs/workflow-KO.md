@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/workflow.md source-sha256=9374bb6dbf4b -->
+<!-- i18n: source=docs/workflow.md source-sha256=b0c37968bcbc -->
 # 에이전트 개발 워크플로
 
 원문(영어): [workflow.md](workflow.md)
@@ -198,9 +198,13 @@ README만 보여준다), 빌드하고, wheel을 세 드라이버와 함께 한 �
 `gh workflow run website.yml --ref develop -f tag=vX.Y.Z`를 실행한다. PyPI의 최신
 릴리스만 올릴 수 있으므로, 늦게 끝나거나 다시 실행한 작업이 옛 문서를 되살리지 못한다.
 
-**첫 배포 전에 한 번.** GitHub에 `website` 환경을 만들어 `develop` 브랜치와 `v*` 태그만 허용하고, 비밀 값
-`CLOUDFLARE_API_TOKEN`("Edit Cloudflare Workers" 템플릿, 해당 계정과 `devgyurak.com` 영역으로 제한)과
-`CLOUDFLARE_ACCOUNT_ID`를 넣는다.
+**Cloudflare 접근 권한.** 워크플로는 저장소의 비밀 값 두 개, `CLOUDFLARE_API_TOKEN`과 `CLOUDFLARE_ACCOUNT_ID`를
+읽는다. 토큰은 "Edit Cloudflare Workers" 템플릿으로 만들고 해당 계정과 `devgyurak.com` 영역으로 제한한다. 바꿀 때는
+`gh secret set CLOUDFLARE_API_TOKEN`을 실행한다. `website` 환경은 첫 실행 때 GitHub가 만든 것으로, 제한도 자체 비밀
+값도 없다. 그래서 이 저장소의 어느 브랜치에 있는 워크플로든 토큰을 쓸 수 있고, 포크에서 온 PR은 쓸 수 없다. 더
+제한하려면 환경에서 `develop` 브랜치와 `v*` 태그만 허용하고 두 비밀 값을 환경에 넣은 다음, 저장소의 두 값을 지운다.
+이때 워크플로는 고칠 필요가 없다. 그 뒤로는 토큰을 `gh secret set CLOUDFLARE_API_TOKEN --env website`로 바꾼다.
+`--env`를 빼면 다시 저장소의 비밀 값이 되고, 사이트는 옛 토큰을 계속 쓴다.
 
 **패키지.** `website/package-lock.json`은 Trivy가 검사한다. 업데이트는 `website/`에서 `npm update`로 한다.
 `package.json`의 `overrides`는 Astro와 wrangler가 아직 취약한 버전을 요구하는 패키지를 고쳐진 버전으로 묶어 둔다. 더

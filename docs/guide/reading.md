@@ -100,10 +100,10 @@ async def book_list(request):
     )
 ```
 
-That takes two queries, the count and the rows, and those of `prefetch_related()` if there is one; without any rows only the count. A page that you read later from the same paginator does not count again. All methods of the paginator and of its pages work, and so does `async for` over either; `len(page)` and `page[0]` need `aget_object_list()` first.
+That takes two queries, the count and the rows, and those of `prefetch_related()` if there is one. When there are no rows, it is the count at most. A page that you read later from the same paginator does not count again. All methods of the paginator and of its pages work, and so does `async for` over either; `len(page)` and `page[0]` need `aget_object_list()` first.
 
 - Give it a QuerySet, not the manager: `AsyncPaginator(Book.aobjects, 25)` raises `TypeError` when it reads a page, because a manager cannot be sliced.
-  `Book.aobjects.order_by("pk")` is a QuerySet. Without an order Django warns (`UnorderedObjectListWarning`), since rows can then be missing or appear twice.
+  `Book.aobjects.order_by("pk")` is a QuerySet. Without an order, from `order_by()` or the model's `Meta.ordering`, Django warns (`UnorderedObjectListWarning`), since rows can then be missing or appear twice.
 - A template cannot await, so read what it needs in the view and pass it on. After `aget_object_list()` a template can loop over the page itself, but `page.has_next` and the like do not exist there: with Django's default settings they show nothing, without an error.
 - Django's `Paginator` is synchronous and raises `SyncEvaluationError` with these QuerySets. With a QuerySet of `Book.objects`, `AsyncPaginator` queries in a thread, on Django's connection.
 - The API frameworks have paginators of their own: see [API frameworks](api-frameworks.md).

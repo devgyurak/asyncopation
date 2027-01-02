@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reading.md source-sha256=34d5086c6885 -->
+<!-- i18n: source=docs/guide/reading.md source-sha256=1f71e43c543f -->
 # Leer datos
 
 `aq()` envuelve cualquier QuerySet o manager. Encadénalo como siempre y haz `await` de la evaluación: Django construye el SQL y un
@@ -101,10 +101,10 @@ async def book_list(request):
     )
 ```
 
-Son dos consultas, el recuento y las filas, más las de `prefetch_related()` si lo hay; si no hay filas, solo el recuento. Una página del mismo paginador que leas después no vuelve a contar. Funcionan todos los métodos del paginador y de sus páginas, y también `async for` sobre ambos; `len(page)` y `page[0]` necesitan antes `aget_object_list()`.
+Son dos consultas, el recuento y las filas, más las de `prefetch_related()` si lo hay. Si no hay filas, como mucho el recuento. Una página del mismo paginador que leas después no vuelve a contar. Funcionan todos los métodos del paginador y de sus páginas, y también `async for` sobre ambos; `len(page)` y `page[0]` necesitan antes `aget_object_list()`.
 
 - Pásale un QuerySet, no el manager: `AsyncPaginator(Book.aobjects, 25)` lanza `TypeError` al leer una página, porque un manager no admite slices.
-  `Book.aobjects.order_by("pk")` es un QuerySet. Sin un orden, Django advierte (`UnorderedObjectListWarning`), porque entonces pueden faltar filas o aparecer dos veces.
+  `Book.aobjects.order_by("pk")` es un QuerySet. Sin un orden, de `order_by()` o del `Meta.ordering` del modelo, Django advierte (`UnorderedObjectListWarning`), porque entonces pueden faltar filas o aparecer dos veces.
 - Una plantilla no puede usar `await`, así que lee en la vista lo que necesita y pásaselo. Después de `aget_object_list()`, una plantilla puede recorrer la propia página, pero allí no existen `page.has_next` y similares: con la configuración predeterminada de Django no muestran nada, sin dar error.
 - El `Paginator` de Django es síncrono y lanza `SyncEvaluationError` con estos QuerySets. Con un QuerySet de `Book.objects`, `AsyncPaginator` consulta en un hilo, en la conexión de Django.
 - Los frameworks de API tienen sus propios paginadores: consulta [frameworks de API](api-frameworks-ES.md).

@@ -460,7 +460,7 @@ def test_an_empty_plain_queryset_anded_with_a_wrapper_returns_the_empty_queryset
     empty = fresh_books().none()
     wrapper = aq(fresh_books())
     # when
-    combined = operator.and_(empty, wrapper)
+    combined = operator.and_(empty, wrapper)  # ty: ignore[no-matching-overload] - the stub of `&` takes a QuerySet only
     # then
     assert combined is empty
 

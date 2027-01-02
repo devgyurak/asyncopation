@@ -23,6 +23,7 @@
 - Amended: 2026-12-25 (#115, PR #128) - Decision 8 (MySQL/MariaDB: borrows that wait because the pool is exhausted are served in the order they asked, through a semaphore in front of asyncmy's pool; `driver.close()` ends them at once) and Validation; direction approved by: maintainer (@devgyurak), 2026-12-25, this text on 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-25, changes applied)
 - Amended: 2026-12-27 (#157, PR #164) - Decision 6 (what a cancel does to an Oracle connection) and Decision 8 (the pool of the Oracle driver); approved by: maintainer (@devgyurak), 2026-12-27, as far as ADR-0024 (PR #162) decides it; the question after a cancel (Decision 6) and what `waiting` and `in_use` count (Decision 8): maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #165); architect verdict: APPROVE WITH CHANGES (architect review 2026-12-27, required changes applied)
 - Amended: 2026-12-29 (#160, PR #174) - Decision 8 (`DATABASES[alias]["ASYNCOPATION"]["password"]` and `["engine"]` on every driver; PostgreSQL accepts only those two keys there and keeps its pool in `OPTIONS["pool"]`; the password function wins over `PASSWORD` and over a password in `OPTIONS`; no configuration `repr()` or log shows the password); approved by: maintainer (@devgyurak), 2026-12-29 in the PR #174 review, with [ADR-0027](0027-changing-database-passwords.md); architect verdict: APPROVE (architect review 2026-12-30, no change)
+- Amended: 2027-01-02 (#194, PR #205) - Decision 8 (what PostgreSQL counts as `waiting`; follows from [ADR-0004](0004-lifecycle-and-registry.md) Decision 6, whose architect review covers it); approved by: maintainer (@devgyurak), 2027-01-02, as far as ADR-0004 Decision 6 decides it; architect verdict: APPROVE WITH CHANGES (architect review of the ADR-0004 amendment, 2027-01-02, required changes applied)
 
 ## Context
 Django's connections are thread-local (plan §1.3). Asyncopation replaces them with
@@ -438,8 +439,8 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    nor a waiter count, so the driver wraps `pool.acquire()` in `asyncio.timeout(timeout)` (default
    30 s) and raises `django.db.OperationalError` on expiry (the first path of this Decision), keeps
    its own `waiting` counter (acquires in progress, which includes a task still opening a
-   connection; ~~PostgreSQL counts queued requests only~~ PostgreSQL counts such a task too: corrected 2027-01-02 by
-   [ADR-0004](0004-lifecycle-and-registry.md) Decision 6, #194) and reports `in_use = size - freesize`.
+   connection; ~~PostgreSQL counts queued requests only~~ *Amended 2027-01-02 (#194, PR #205): PostgreSQL counts such a
+   task too, [ADR-0004](0004-lifecycle-and-registry.md) Decision 6*) and reports `in_use = size - freesize`.
    Without a task boundary between `_used.add()` and the return, a timeout can never land after a
    connection was checked out, so none leaks; no `wait_for`, `shield` or `create_task` is used.
    *Amended 2026-12-25 (#115, PR #128): asyncmy's pool gives a returned connection to whoever asks next, even when

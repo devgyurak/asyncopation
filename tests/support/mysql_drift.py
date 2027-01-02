@@ -50,8 +50,8 @@ EXPECTED_PORTED: frozenset[str] = frozenset(
         "sql_mode",
     }
 )
-# Ported as the cached property of Django 6.1; a plain dict with the same entries since that version
-# (django/django@de3886e01).
+# Cached properties of Django 6.1, ported as such, and the version of Django from which each is a plain
+# dict with the same entries (django/django@de3886e01).
 PLAIN_DICT_SINCE: dict[str, tuple[int, int]] = {"data_type_check_constraints": (6, 2)}
 # Ported by the asyncmy driver (`drivers/mysql/settings.py`), not composed into the compile wrapper.
 DRIVER_PORTED = frozenset({"get_connection_params", "init_connection_state"})
@@ -133,7 +133,7 @@ def is_plain_dict(name: str, version: tuple[Any, ...] = django.VERSION) -> bool:
 
 
 def expected_kind(name: str, version: tuple[Any, ...] = django.VERSION) -> str:
-    """The descriptor kind the ported attribute `name` has in the wrapper of Django `version`."""
+    """The descriptor kind `name` has in the wrapper of Django `version`: the one of our port, or a dict."""
     return "dict" if is_plain_dict(name, version) else kind_of(MySQLCompileWrapper, name)
 
 

@@ -51,7 +51,8 @@ NOT_PORTED: frozenset[str] = frozenset(
     }
 )
 # Ported verbatim: their AST must equal Django's. `mysql_version` differs only in the message of the
-# `raise` (an f-string instead of `%`), so it is compared without its `if` statement.
+# `raise` (an f-string instead of `%`), so it is compared without its `if` statement. Of a name in
+# `PLAIN_DICT_SINCE` only the dict is compared from that version of Django on.
 SAME_FUNCTIONS = (
     "data_types",
     "get_database_version",
@@ -206,7 +207,8 @@ def function_differs(
 
 
 def differing_functions() -> list[str]:
-    """Names of the ported methods whose AST (decorators included) differs from Django's."""
+    """Names of the ported methods whose AST (decorators included) differs from Django's, or whose dict
+    does where Django has only that."""
     theirs = wrapper_class(django_tree())
     return [name for name in SAME_FUNCTIONS if function_differs(name, theirs)]
 

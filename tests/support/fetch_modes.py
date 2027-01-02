@@ -143,7 +143,7 @@ def unpickled_instance_mode(mode: Any) -> Any:
 def unpickled_queryset_mode(mode: Any) -> Any:
     """The fetch mode of a pickled and unpickled QuerySet in ``mode`` (its cache is filled first:
     pickling an unevaluated QuerySet evaluates it)."""
-    queryset = Book.objects.all().fetch_mode(mode)
+    queryset = Book.objects.all().fetch_mode(mode)  # ty: ignore[missing-attribute] - missing from django-types
     dq.set_cached_result(queryset, [])
     return dq.queryset_fetch_mode(round_tripped(queryset))
 

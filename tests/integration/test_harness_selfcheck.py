@@ -52,7 +52,7 @@ from tests.support.strategies import (
 @ORACLE_ONLY
 async def test_the_settings_know_the_version_of_the_oracle_server(readonly_db):
     # when
-    version = await in_sync(lambda: connection.oracle_version)
+    version = await in_sync(lambda: connection.oracle_version)  # ty: ignore[missing-attribute] - missing from django-types
     # then: what `harness/settings.py` tells from the name of the service
     assert version[0] == ORACLE_VERSION
     assert (version >= (23, 7)) is STORES_GENERATED_COLUMNS

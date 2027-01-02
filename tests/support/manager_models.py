@@ -162,6 +162,8 @@ def _one() -> int:
 class AsyncNamesManager(models.Manager):
     """Coroutines, async generators and sync methods handing them out, all on the manager."""
 
+    pending: Any
+
     async def anative(self) -> int:
         return 1
 
@@ -610,7 +612,7 @@ RAISING_REACHES = [
 
 def store_raising_queryset(mode: Any) -> Any:
     """Fill `STORED["raising"]` with an unevaluated `RaisingItem` QuerySet already in `mode`."""
-    STORED["raising"] = models.QuerySet(model=RaisingItem).fetch_mode(mode)
+    STORED["raising"] = models.QuerySet(model=RaisingItem).fetch_mode(mode)  # ty: ignore[missing-attribute] - missing from django-types
     return STORED["raising"]
 
 
@@ -838,7 +840,7 @@ def chains_during(call: Callable[[], Any]) -> int:
     """`QuerySet._chain` calls (each one is a QuerySet clone) while `call()` runs."""
     from django.db.models.query import QuerySet
 
-    original = QuerySet._chain
+    original = QuerySet._chain  # ty: ignore[missing-attribute] - missing from django-types
     count: list[int] = []
 
     def counting(self: Any, *args: Any, **kwargs: Any) -> Any:

@@ -99,16 +99,16 @@ QUERYSETS: dict[str, Builder] = {
     "book_only_title": lambda a: Book.objects.using(a).only("title"),
     "book_only_author": lambda a: Book.objects.using(a).only("author"),
     "book_select_related_raise_peers": lambda a: (
-        Book.objects.using(a).select_related("author").fetch_mode(FETCH_RAISE_PEERS)
+        Book.objects.using(a).select_related("author").fetch_mode(FETCH_RAISE_PEERS)  # ty: ignore[missing-attribute] - missing from django-types
     ),
     "book_select_related_only": lambda a: (
         Book.objects.using(a).select_related("author").only("title", "author__name")
     ),
-    "book_peers": lambda a: Book.objects.using(a).fetch_mode(FETCH_PEERS),
-    "book_only_raise": lambda a: Book.objects.using(a).only("title").fetch_mode(FETCH_RAISE),
-    "book_raise_peers": lambda a: Book.objects.using(a).fetch_mode(FETCH_RAISE_PEERS),
+    "book_peers": lambda a: Book.objects.using(a).fetch_mode(FETCH_PEERS),  # ty: ignore[missing-attribute] - missing from django-types
+    "book_only_raise": lambda a: Book.objects.using(a).only("title").fetch_mode(FETCH_RAISE),  # ty: ignore[missing-attribute] - missing from django-types
+    "book_raise_peers": lambda a: Book.objects.using(a).fetch_mode(FETCH_RAISE_PEERS),  # ty: ignore[missing-attribute] - missing from django-types
     "book_only_raise_peers": lambda a: (
-        Book.objects.using(a).only("title").fetch_mode(FETCH_RAISE_PEERS)
+        Book.objects.using(a).only("title").fetch_mode(FETCH_RAISE_PEERS)  # ty: ignore[missing-attribute] - missing from django-types
     ),
     "author_select_related_publisher": lambda a: Author.objects.using(a).select_related(
         "publisher"
@@ -135,59 +135,59 @@ QUERYSETS: dict[str, Builder] = {
     # A from_db() override without fetch_mode (deprecated in Django 6.1), on the root model and on
     # select_related models one and two levels down (#81).
     "legacy_book_deferred_raise": lambda a: (
-        LegacyFromDbBook.objects.using(a).defer("title").fetch_mode(FETCH_RAISE)
+        LegacyFromDbBook.objects.using(a).defer("title").fetch_mode(FETCH_RAISE)  # ty: ignore[missing-attribute] - missing from django-types
     ),
     "legacy_related_raise": lambda a: (
-        BookOfLegacyAuthor.objects.using(a)
+        BookOfLegacyAuthor.objects.using(a)  # ty: ignore[missing-attribute] - missing from django-types
         .select_related("author__publisher")
         .fetch_mode(FETCH_RAISE)
     ),
     "legacy_related_peers": lambda a: (
-        BookOfLegacyAuthor.objects.using(a).select_related("author").fetch_mode(FETCH_PEERS)
+        BookOfLegacyAuthor.objects.using(a).select_related("author").fetch_mode(FETCH_PEERS)  # ty: ignore[missing-attribute] - missing from django-types
     ),
-    "legacy_book_peers": lambda a: LegacyFromDbBook.objects.using(a).fetch_mode(FETCH_PEERS),
-    "legacy_self_mode_raise": lambda a: LegacySelfModeBook.objects.using(a).fetch_mode(FETCH_RAISE),
-    "legacy_none_raise": lambda a: LegacyNoneBook.objects.using(a).fetch_mode(FETCH_RAISE),
+    "legacy_book_peers": lambda a: LegacyFromDbBook.objects.using(a).fetch_mode(FETCH_PEERS),  # ty: ignore[missing-attribute] - missing from django-types
+    "legacy_self_mode_raise": lambda a: LegacySelfModeBook.objects.using(a).fetch_mode(FETCH_RAISE),  # ty: ignore[missing-attribute] - missing from django-types
+    "legacy_none_raise": lambda a: LegacyNoneBook.objects.using(a).fetch_mode(FETCH_RAISE),  # ty: ignore[missing-attribute] - missing from django-types
     # The same in FETCH_RAISE_PEERS, the mode aq() / aobjects apply (#15, ADR-0010 Decision 1).
     "legacy_book_raise_peers": lambda a: (
-        LegacyFromDbBook.objects.using(a).defer("title").fetch_mode(FETCH_RAISE_PEERS)
+        LegacyFromDbBook.objects.using(a).defer("title").fetch_mode(FETCH_RAISE_PEERS)  # ty: ignore[missing-attribute] - missing from django-types
     ),
     "legacy_related_raise_peers": lambda a: (
-        BookOfLegacyAuthor.objects.using(a)
+        BookOfLegacyAuthor.objects.using(a)  # ty: ignore[missing-attribute] - missing from django-types
         .select_related("author__publisher")
         .fetch_mode(FETCH_RAISE_PEERS)
     ),
     "legacy_related_level1_raise_peers": lambda a: (
-        BookOfLegacyAuthor.objects.using(a).select_related("author").fetch_mode(FETCH_RAISE_PEERS)
+        BookOfLegacyAuthor.objects.using(a).select_related("author").fetch_mode(FETCH_RAISE_PEERS)  # ty: ignore[missing-attribute] - missing from django-types
     ),
     "legacy_related_level2_deferred_raise_peers": lambda a: (
-        BookOfLegacyAuthor.objects.using(a)
+        BookOfLegacyAuthor.objects.using(a)  # ty: ignore[missing-attribute] - missing from django-types
         .select_related("author__publisher")
         .defer("author__publisher__name")
         .fetch_mode(FETCH_RAISE_PEERS)
     ),
-    "legacy_none_raise_peers": lambda a: LegacyNoneBook.objects.using(a).fetch_mode(
+    "legacy_none_raise_peers": lambda a: LegacyNoneBook.objects.using(a).fetch_mode(  # ty: ignore[missing-attribute] - missing from django-types
         FETCH_RAISE_PEERS
     ),
     "legacy_none_related_raise_peers": lambda a: (
-        BookOfLegacyNoneAuthor.objects.using(a)
+        BookOfLegacyNoneAuthor.objects.using(a)  # ty: ignore[missing-attribute] - missing from django-types
         .select_related("author")
         .fetch_mode(FETCH_RAISE_PEERS)
     ),
     "legacy_none_related_raise": lambda a: (
-        BookOfLegacyNoneAuthor.objects.using(a).select_related("author").fetch_mode(FETCH_RAISE)
+        BookOfLegacyNoneAuthor.objects.using(a).select_related("author").fetch_mode(FETCH_RAISE)  # ty: ignore[missing-attribute] - missing from django-types
     ),
-    "legacy_none_peers": lambda a: LegacyNoneBook.objects.using(a).fetch_mode(FETCH_PEERS),
-    "current_none_raise_peers": lambda a: CurrentNoneBook.objects.using(a).fetch_mode(
+    "legacy_none_peers": lambda a: LegacyNoneBook.objects.using(a).fetch_mode(FETCH_PEERS),  # ty: ignore[missing-attribute] - missing from django-types
+    "current_none_raise_peers": lambda a: CurrentNoneBook.objects.using(a).fetch_mode(  # ty: ignore[missing-attribute] - missing from django-types
         FETCH_RAISE_PEERS
     ),
     "current_none_related_raise_peers": lambda a: (
-        BookOfCurrentNoneAuthor.objects.using(a)
+        BookOfCurrentNoneAuthor.objects.using(a)  # ty: ignore[missing-attribute] - missing from django-types
         .select_related("author")
         .fetch_mode(FETCH_RAISE_PEERS)
     ),
     "legacy_none_related_peers": lambda a: (
-        BookOfLegacyNoneAuthor.objects.using(a).select_related("author").fetch_mode(FETCH_PEERS)
+        BookOfLegacyNoneAuthor.objects.using(a).select_related("author").fetch_mode(FETCH_PEERS)  # ty: ignore[missing-attribute] - missing from django-types
     ),
     "book_empty": lambda a: Book.objects.using(a).filter(pk__in=[]),
     "book_filtered": lambda a: Book.objects.using(a).filter(pages=5, published=True),

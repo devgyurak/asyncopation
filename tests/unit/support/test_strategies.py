@@ -142,7 +142,7 @@ def test_build_queryset_applies_the_read_spec_projection(spec: QuerySetSpec):
     # when
     qs = build_queryset(spec)
     # then
-    assert (qs._fields is not None) is (spec.projection is not None)
+    assert (qs._fields is not None) is (spec.projection is not None)  # ty: ignore[missing-attribute] - missing from django-types
 
 
 @given(spec=queryset_specs())
@@ -305,7 +305,7 @@ def test_build_expression_projection_selects_every_field_and_expression(
     # when
     qs = build_expression_projection(spec)
     # then
-    assert len(qs._fields) == len(spec.fields) + len(spec.expressions)
+    assert len(qs._fields) == len(spec.fields) + len(spec.expressions)  # ty: ignore[missing-attribute] - missing from django-types
 
 
 @given(spec=zoo_projection_specs())
@@ -313,7 +313,7 @@ def test_build_zoo_queryset_selects_the_spec_fields(spec: ZooProjectionSpec):
     # when
     qs = build_zoo_queryset(spec)
     # then
-    assert qs._fields == spec.projection[1]
+    assert qs._fields == spec.projection[1]  # ty: ignore[missing-attribute] - missing from django-types
 
 
 @given(spec=expression_projection_specs())

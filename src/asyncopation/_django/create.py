@@ -29,7 +29,7 @@ from django.db.models import AutoField, Field, Max, Q, QuerySet
 from django.db.models.constants import OnConflict
 from django.db.models.manager import BaseManager
 from django.db.models.sql.subqueries import InsertQuery
-from django.db.models.utils import resolve_callables  # ty: ignore[missing-module-member] - missing from django-types
+from django.db.models.utils import resolve_callables
 
 from asyncopation._django.managers import is_django_copy
 from asyncopation._django.query import copy_filter_sticky

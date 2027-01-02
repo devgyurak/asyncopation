@@ -54,7 +54,7 @@ def django_db_setup(
     """
     from django.test.utils import (
         setup_databases,
-        teardown_databases,  # ty: ignore[missing-module-member] - missing from django-types
+        teardown_databases,
     )
 
     keepdb = django_db_keepdb and not django_db_createdb

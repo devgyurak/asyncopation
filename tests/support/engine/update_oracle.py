@@ -26,7 +26,7 @@ from harness.catalog.models import Book
 from tests.support.compile_wrappers import make_wrapper
 from tests.support.engine.writes import drive_scripted, mysql_wrapper, pk_rows
 
-ROW_COUNT: Any = constants.ROW_COUNT  # ty: ignore[missing-attribute] - missing from the stubs
+ROW_COUNT: Any = constants.ROW_COUNT
 WRAPPERS: dict[str, Callable[[str], Any]] = {"postgresql": make_wrapper, "mysql": mysql_wrapper}
 ROWS = pk_rows([10, 11])
 COUNTS = (2, 2, 2)
@@ -128,7 +128,7 @@ def compare_update(name: str, alias: str, backend: str, values: dict[str, Any]) 
     return Compared(
         django,
         Statements(list(trace.executed), trace.result),
-        (django_queryset._for_write, queryset._for_write),
+        (django_queryset._for_write, queryset._for_write),  # ty: ignore[missing-attribute] - missing from django-types
     )
 
 

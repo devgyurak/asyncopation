@@ -58,7 +58,7 @@ def _thousand_books(mode: Any) -> Any:
     if remainder:
         raise RuntimeError(f"{ROWS} rows are not a whole number of copies of {N_BOOKS} books")
     copies = [Book.objects.order_by() for _ in range(copies_count)]
-    return copies[0].union(*copies[1:], all=True).fetch_mode(mode)
+    return copies[0].union(*copies[1:], all=True).fetch_mode(mode)  # ty: ignore[missing-attribute] - missing from django-types
 
 
 def _modes() -> dict[str, Any]:

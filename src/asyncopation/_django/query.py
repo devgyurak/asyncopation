@@ -28,7 +28,7 @@ from weakref import ref as weak_ref
 from django.db import NotSupportedError
 from django.db.models import Model, QuerySet
 from django.db.models.query import (
-    MAX_GET_RESULTS,  # ty: ignore[missing-module-member] - missing from django-types
+    MAX_GET_RESULTS,
     FlatValuesListIterable,
     ModelIterable,
     NamedValuesListIterable,
@@ -36,11 +36,11 @@ from django.db.models.query import (
     ValuesIterable,
     ValuesListIterable,
     _get_from_db,  # ty: ignore[missing-module-member] - missing from django-types
-    get_related_populators,  # ty: ignore[missing-module-member] - missing from django-types
+    get_related_populators,
 )
 from django.db.models.sql.compiler import SQLAggregateCompiler
 from django.db.models.sql.constants import GET_ITERATOR_CHUNK_SIZE
-from django.db.models.utils import create_namedtuple_class  # ty: ignore[missing-module-member] - missing from django-types
+from django.db.models.utils import create_namedtuple_class
 from django.utils.connection import ConnectionDoesNotExist
 
 from asyncopation._django.fetch_modes import FETCH_RAISE_PEERS
@@ -284,7 +284,7 @@ def related_populators(klass_info_: Any, select_: Any, db: str, fetch_mode: Any)
     """The ``select_related`` populators, with each ``from_db`` bound as in
     :func:`from_db_callable` and the ported ``populate`` on those of a ``from_db()`` override,
     nested populators included."""
-    populators = get_related_populators(klass_info_, select_, db, fetch_mode)
+    populators = get_related_populators(klass_info_, select_, db, fetch_mode)  # ty: ignore[too-many-positional-arguments] - stubs lack the fourth argument
     _adapt_populators(populators, fetch_mode)
     return populators
 

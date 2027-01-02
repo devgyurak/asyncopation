@@ -16,7 +16,7 @@ def evaluate_and_snapshot_query_counts(
 ) -> tuple[int, int, int]:
     """``(rows, queries to evaluate the queryset, queries run by snapshotting its rows)``."""
     with fresh_capture(DEFAULT_DB_ALIAS) as context:
-        rows = list(build().fetch_mode(fetch_mode))
+        rows = list(build().fetch_mode(fetch_mode))  # ty: ignore[missing-attribute] - missing from django-types
         evaluated = len(context)
         snapshot_result(rows)
     return len(rows), evaluated, len(context) - evaluated

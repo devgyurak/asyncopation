@@ -42,8 +42,8 @@ class AsyncModel:
                 f" `class {cls.__name__}(AsyncModel, models.Model)`"
             )
 
-    # To a type checker the methods are the ones of `Model`, whose stubs differ from Django 6.1: with ours in
-    # front of them it would report every model.
+    # To a type checker the methods are the ones of `Model`: ours are plain functions returning a coroutine
+    # (incompatible with its `async def` methods) and set `alters_data` on the function, which is reported.
     if not TYPE_CHECKING:
         # The class a call is written in is that of the calling frame, so each is a function that returns the
         # coroutine: inside of it the frame would be the one that awaits.

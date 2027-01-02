@@ -230,7 +230,7 @@ async def concurrent_alists_on_one_wrapper() -> SharedWrapperOutcome:
     return SharedWrapperOutcome((first, second), wrapper.queryset._result_cache)
 
 
-def _union_values() -> QuerySet[Book]:
+def _union_values() -> QuerySet[Book, dict[str, Any]]:
     union = union_of(Book.objects.filter(pk__lt=5), Book.objects.filter(pk__gt=40))
     return union.values("title").order_by("pages", "pk")
 
@@ -279,7 +279,7 @@ async def alist_cache_placement_of_fetch_raise() -> CacheOutcome:
     """The same for a QuerySet the user already switched to FETCH_RAISE: still a clone gets filled."""
     from django.db.models import FETCH_RAISE  # ty: ignore[missing-module-member] - missing from django-types
 
-    return await _cache_outcome(Book.objects.order_by("pk")[:3].fetch_mode(FETCH_RAISE))
+    return await _cache_outcome(Book.objects.order_by("pk")[:3].fetch_mode(FETCH_RAISE))  # ty: ignore[missing-attribute] - missing from django-types
 
 
 async def _cache_outcome(original: QuerySet[Book]) -> CacheOutcome:

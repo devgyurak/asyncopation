@@ -16,7 +16,7 @@ from asgiref.testing import ApplicationCommunicator
 from django.core.asgi import get_asgi_application
 from django.db import connections, transaction
 from django.test import (
-    AsyncClient,  # ty: ignore[missing-module-member] - missing from django-types
+    AsyncClient,
     override_settings,
 )
 

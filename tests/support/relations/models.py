@@ -160,7 +160,7 @@ class Twin(Named):
         raise AssertionError("save() ran")
 
     @async_override
-    async def asave(self, **kwargs: Any) -> None:  # ty: ignore[incompatible-method-override]
+    async def asave(self, **kwargs: Any) -> None:
         self.name = self.name.upper()
         await asave_base(self, **kwargs)
 

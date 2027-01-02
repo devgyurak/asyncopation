@@ -363,7 +363,7 @@ def routed_update_alias() -> RoutedUpdate:
         queryset = Book.objects.all()
         read_alias = queryset.db
         alias = update_alias(queryset)
-        return RoutedUpdate(alias, queryset._for_write, read_alias)
+        return RoutedUpdate(alias, queryset._for_write, read_alias)  # ty: ignore[missing-attribute] - missing from django-types
 
 
 def update_alias_error_of_a_sliced_queryset() -> BaseException:

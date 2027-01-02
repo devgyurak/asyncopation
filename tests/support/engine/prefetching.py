@@ -181,7 +181,7 @@ async def two_gathered_alists(env: CompileEnv) -> Gathered:
 async def prefetched_book_modes(env: CompileEnv) -> tuple[set[str], bool]:
     """The fetch modes of books loaded through a ``Prefetch`` whose QuerySet asks for ``FETCH_ONE``,
     and whether they share one peers list."""
-    books = Book.objects.only("title", "author").fetch_mode(FETCH_ONE)
+    books = Book.objects.only("title", "author").fetch_mode(FETCH_ONE)  # ty: ignore[missing-attribute] - missing from django-types
     env.default.queue([(10, "ann"), (11, "bob")])
     env.default.queue(list(BOOK_ROWS))
     authors = await aq(

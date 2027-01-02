@@ -51,7 +51,7 @@ async def core(request: HttpRequest) -> HttpResponse:
     from harness.catalog.models import Book
 
     await Book.objects.acount()
-    await asyncio.sleep(float(request.GET["wait"]))
+    await asyncio.sleep(float(request.GET["wait"]))  # ty: ignore[invalid-argument-type] - QueryDict's stub allows a list
     return HttpResponse(str(await Book.objects.acount()))
 
 
@@ -61,7 +61,7 @@ async def aopt(request: HttpRequest) -> HttpResponse:
     from harness.catalog.models import Book
 
     await Book.aobjects.acount()
-    await asyncio.sleep(float(request.GET["wait"]))
+    await asyncio.sleep(float(request.GET["wait"]))  # ty: ignore[invalid-argument-type] - QueryDict's stub allows a list
     return HttpResponse(str(await Book.aobjects.acount()))
 
 

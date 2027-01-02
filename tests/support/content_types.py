@@ -60,7 +60,7 @@ class Primed:
 def _cache() -> dict[str, dict[Any, Any]]:
     from django.contrib.contenttypes.models import ContentType
 
-    return ContentType.objects._cache
+    return ContentType.objects._cache  # ty: ignore[missing-attribute] - missing from django-types
 
 
 def precache(alias: str, *names: str) -> None:
@@ -69,7 +69,7 @@ def precache(alias: str, *names: str) -> None:
 
     for name in names:
         pk, app_label, model = ROWS[name]
-        ContentType.objects._add_to_cache(
+        ContentType.objects._add_to_cache(  # ty: ignore[missing-attribute] - missing from django-types
             alias, ContentType(id=pk, app_label=app_label, model=model)
         )
 
@@ -228,7 +228,7 @@ def _cached_row(alias: str, name: str = "author") -> Any:
 
     pk, app_label, model = ROWS[name]
     ct = ContentType(id=pk, app_label=app_label, model=model)
-    ContentType.objects._add_to_cache(alias, ct)
+    ContentType.objects._add_to_cache(alias, ct)  # ty: ignore[missing-attribute] - missing from django-types
     return ct
 
 
@@ -285,13 +285,13 @@ def cache_after_clear() -> dict[str, Any]:
         _cached_row("default")
         _cached_row("other")
         ContentType.objects.clear_cache()
-        return dict(ContentType.objects._cache)
+        return dict(ContentType.objects._cache)  # ty: ignore[missing-attribute] - missing from django-types
 
 
 def db_manager_shares_the_cache() -> bool:
     from django.contrib.contenttypes.models import ContentType
 
-    return ContentType.objects.db_manager("other")._cache is ContentType.objects._cache
+    return ContentType.objects.db_manager("other")._cache is ContentType.objects._cache  # ty: ignore[missing-attribute] - missing from django-types
 
 
 async def prime_all_over_a_cached_row(env: CompileEnv) -> tuple[bool, bool]:
@@ -306,5 +306,5 @@ async def prime_all_over_a_cached_row(env: CompileEnv) -> tuple[bool, bool]:
         precache("default", "author")
         before = _cache()["default"][("catalog", "author")]
         await aprime_content_types()
-        entries = ContentType.objects._cache["default"]
+        entries = ContentType.objects._cache["default"]  # ty: ignore[missing-attribute] - missing from django-types
         return entries[("catalog", "author")] is before, ("catalog", "book") in entries

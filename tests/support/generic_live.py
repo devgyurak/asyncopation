@@ -31,7 +31,7 @@ async def cold_target_read(mode: Any) -> ColdRead:
         with count_sync_connection_attempts() as attempts:
             target = await afetch(comments[0], "target", mode=mode)
             again = comments[0].target
-        rows = ContentType.objects._cache[target._state.db]
+        rows = ContentType.objects._cache[target._state.db]  # ty: ignore[missing-attribute] - missing from django-types
         return ColdRead(
             attempts.count,
             again is target,

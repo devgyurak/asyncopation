@@ -186,7 +186,7 @@ INSTANCE_CASES: dict[str, Callable[[], Instance]] = {
 
 def child_in_fetch_raise() -> Instance:
     """A multi-table child whose fetch mode refuses the lazy load of its parent object."""
-    return Instance(Restaurant.objects.fetch_mode(FETCH_RAISE).get(name="place-1"))
+    return Instance(Restaurant.objects.fetch_mode(FETCH_RAISE).get(name="place-1"))  # ty: ignore[missing-attribute] - missing from django-types
 
 
 INSTANCE_CASE_NAMES = sorted(INSTANCE_CASES)

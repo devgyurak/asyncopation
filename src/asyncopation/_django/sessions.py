@@ -28,7 +28,8 @@ __all__ = [
     "timezone",
 ]
 
-# `Any`: django-types knows none of the async methods.
+# `Any`: django-types declares only `aset_expiry()` of the async methods, and lacks
+# `SessionStore._get_session_from_db()` and `acreate_model_instance()`.
 DjangoSessionStore: Any = SessionStore
 
 _MARK = "_asyncopation_saves_on_the_loop"

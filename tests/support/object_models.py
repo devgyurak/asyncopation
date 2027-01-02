@@ -171,19 +171,19 @@ class CountingManager(models.Manager):
         raise RuntimeError("the property ran")
 
     @property
-    # Queryset-only on Django's QuerySet and not blocked; django-types declares it on Manager.
-    def resolve_expression(self) -> str:  # ty: ignore[incompatible-property-override]
+    # Queryset-only on Django's QuerySet and not blocked; django-types 0.25.0 no longer declares it on Manager.
+    def resolve_expression(self) -> str:
         type(self).reads += 1
         return "resolved"
 
     # Blocked names a manager may define (ADR-0013 Decision 1): never read by `aobjects`.
     @property
-    def delete(self) -> str:  # ty: ignore[incompatible-property-override] - the name under test
+    def delete(self) -> str:
         type(self).reads += 1
         return "delete"
 
     @property
-    def adelete(self) -> str:  # ty: ignore[incompatible-property-override] - the name under test
+    def adelete(self) -> str:
         type(self).reads += 1
         return "adelete"
 

@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import unittest
 from functools import partial
-from typing import Any
 
 from django.conf import settings
 from django.contrib.auth.models import User
@@ -140,8 +139,6 @@ class FactoryInSetUpTestData(RollbackTestCase):
     AUTHENTICATION_BACKENDS=["asyncopation.auth.backends.ModelBackend"],
 )
 class WithASession(RollbackTestCase):
-    async_client: Any  # missing from django-types
-
     async def _write_and_read(self) -> None:
         await self.async_client.get("/write/")
         assert (await self.async_client.get("/read/")).content == b"written"

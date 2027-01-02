@@ -101,7 +101,7 @@ async def fetch_of_the_peers() -> Loaded:
     books: list[Any] = []
 
     async def read() -> None:
-        books.extend(await aq(long_books().fetch_mode(FETCH_PEERS)).alist())
+        books.extend(await aq(long_books().fetch_mode(FETCH_PEERS)).alist())  # ty: ignore[missing-attribute] - missing from django-types
         await afetch(books[0], "author")
 
     return _loaded(await async_reading(read), books)

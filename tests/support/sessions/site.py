@@ -268,7 +268,7 @@ class ShortManager(Manager[Session]):
 
 
 class ShortLived(Session):
-    objects = ShortManager()
+    objects = ShortManager()  # ty: ignore[invalid-assignment] - the test's simpler manager
 
     class Meta:
         proxy = True

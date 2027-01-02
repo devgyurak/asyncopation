@@ -30,7 +30,7 @@ from django.contrib.sessions.exceptions import (
 from django.contrib.sessions.middleware import SessionMiddleware as DjangoSessionMiddleware
 from django.middleware.clickjacking import XFrameOptionsMiddleware as DjangoXFrameOptionsMiddleware
 from django.middleware.common import CommonMiddleware as DjangoCommonMiddleware
-from django.middleware.csp import (  # ty: ignore[import-not-found] - missing from django-types
+from django.middleware.csp import (
     ContentSecurityPolicyMiddleware as DjangoContentSecurityPolicyMiddleware,
 )
 from django.middleware.csrf import CsrfViewMiddleware as DjangoCsrfViewMiddleware

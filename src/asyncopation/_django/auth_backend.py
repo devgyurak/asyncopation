@@ -8,7 +8,7 @@ from typing import Any
 from django.contrib.auth import get_user_model as django_s_get_user_model
 from django.contrib.auth.backends import ModelBackend
 from django.contrib.auth.base_user import BaseUserManager
-from django.contrib.auth.models import Permission as DjangoPermission
+from django.contrib.auth.models import Permission
 from django.views.decorators.debug import sensitive_variables
 
 __all__ = [
@@ -19,9 +19,9 @@ __all__ = [
     "sensitive_variables",
 ]
 
-# `Any`: django-types knows none of the async methods.
+# `Any`: django-types lacks ModelBackend's private permission helpers, and get_user_model()'s
+# dynamic user model does not carry the manager's `aget_by_natural_key()`.
 DjangoModelBackend: Any = ModelBackend
-Permission: Any = DjangoPermission
 get_user_model: Any = django_s_get_user_model
 
 

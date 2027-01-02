@@ -665,7 +665,7 @@ def sync_statements() -> Generator[Statements]:
         log.append((sql, typed_params(params)))
         return execute(sql, params, many, context)
 
-    with connections[ALIAS].execute_wrapper(record):  # ty: ignore[invalid-context-manager]
+    with connections[ALIAS].execute_wrapper(record):
         yield log
 
 
@@ -739,7 +739,7 @@ def content_type_keys() -> tuple[str, ...]:
     """The natural keys and ids the ContentType cache holds for the alias."""
     from django.contrib.contenttypes.models import ContentType
 
-    return tuple(sorted(map(str, ContentType.objects._cache.get(ALIAS, {}))))
+    return tuple(sorted(map(str, ContentType.objects._cache.get(ALIAS, {}))))  # ty: ignore[missing-attribute] - missing from django-types
 
 
 def _batch_size(case: Case, *, django: bool) -> contextlib.AbstractContextManager[Any]:

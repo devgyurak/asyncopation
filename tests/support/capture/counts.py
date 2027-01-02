@@ -81,7 +81,7 @@ class _FrozenCapture(CaptureQueriesContext):
             raise
         return self
 
-    def __exit__(
+    def __exit__(  # ty: ignore[lost-keyword-for-regular-parameter] - Django 6.1's runtime parameter is traceback
         self,
         exc_type: type[BaseException] | None,
         exc_value: BaseException | None,

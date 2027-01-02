@@ -74,7 +74,8 @@ def _comments() -> list[Any]:
     without a content type (set on the instances only)."""
     comments = list(Comment.objects.order_by("pk"))
     comments[0].object_id = 10**9
-    comments[1].content_type_id = None
+    # The fixture sets a non-nullable FK to None on the instance only, to simulate a missing content type.
+    comments[1].content_type_id = None  # ty: ignore[invalid-assignment]
     return comments
 
 
@@ -82,11 +83,11 @@ def _comments() -> list[Any]:
 CASES: dict[str, tuple[Build, str]] = {
     "book-author": (lambda: list(Book.objects.order_by("pk")), "author"),
     "book-author-fetch-peers": (
-        lambda: list(Book.objects.order_by("pk").fetch_mode(FETCH_PEERS)),
+        lambda: list(Book.objects.order_by("pk").fetch_mode(FETCH_PEERS)),  # ty: ignore[missing-attribute] - missing from django-types
         "author",
     ),
     "book-author-fetch-raise-peers": (
-        lambda: list(Book.objects.order_by("pk").fetch_mode(FETCH_RAISE_PEERS)),
+        lambda: list(Book.objects.order_by("pk").fetch_mode(FETCH_RAISE_PEERS)),  # ty: ignore[missing-attribute] - missing from django-types
         "author",
     ),
     "author-nullable-publisher": (lambda: list(Author.objects.order_by("pk")), "publisher"),
@@ -257,8 +258,8 @@ def _sync_statements() -> Generator[Statements]:
     # A new connection's own statements (MySQL: the server data, the isolation level) are not part
     # of what is compared.
     connection.ensure_connection()
-    connection.get_database_version()  # ty: ignore[missing-attribute] - missing from django-types
-    with connection.execute_wrapper(record):  # ty: ignore[invalid-context-manager]
+    connection.get_database_version()
+    with connection.execute_wrapper(record):
         yield log
 
 

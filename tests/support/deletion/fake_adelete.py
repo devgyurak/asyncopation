@@ -46,7 +46,7 @@ def cached_rows(queryset: QuerySet[Any]) -> list[Any] | None:
 
 
 def fetch_mode_name(queryset: QuerySet[Any]) -> str:
-    return type(queryset._fetch_mode).__name__
+    return type(queryset._fetch_mode).__name__  # ty: ignore[missing-attribute] - missing from django-types
 
 
 def result_items(result: tuple[int, dict[str, int]]) -> tuple[int, list[tuple[str, int]]]:

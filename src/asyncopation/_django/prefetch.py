@@ -76,7 +76,7 @@ from django.db.models.fields.related_descriptors import (
     ReverseOneToOneDescriptor,
     _filter_prefetch_queryset,  # ty: ignore[missing-module-member] - missing from django-types
 )
-from django.db.models.query import get_prefetcher, normalize_prefetch_lookups  # ty: ignore[missing-module-member] - missing from django-types
+from django.db.models.query import get_prefetcher, normalize_prefetch_lookups
 from django.db.models.query_utils import DeferredAttribute
 
 from asyncopation._django import contenttypes, generic

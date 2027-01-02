@@ -126,7 +126,7 @@ def _bulk_create[M: models.Model](model: type[M], objs: Iterable[M]) -> list[M]:
     rows in insertion order.
     """
     created = model._default_manager.bulk_create(objs)
-    if connection.features.can_return_rows_from_bulk_insert:
+    if connection.features.can_return_rows_from_bulk_insert:  # ty: ignore[missing-attribute] - missing from django-types
         return created
     return list(model._default_manager.order_by("pk"))
 
@@ -609,7 +609,7 @@ def create_database() -> None:
 
     name = connection.ops.quote_name(connection.settings_dict["NAME"])
     # DatabaseError here means the database already exists.
-    with connection._nodb_cursor() as cursor, contextlib.suppress(DatabaseError):
+    with connection._nodb_cursor() as cursor, contextlib.suppress(DatabaseError):  # ty: ignore[missing-attribute] - missing from django-types
         cursor.execute(f"CREATE DATABASE {name}")
 
 

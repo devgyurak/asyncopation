@@ -208,7 +208,7 @@ REFUSED: dict[str, Callable[[str], QuerySet[Any]]] = {
 
 def django_del_query(queryset: QuerySet[Any]) -> QuerySet[Any]:
     """The QuerySet Django's ``QuerySet.delete`` hands its collector (its preamble, verbatim)."""
-    del_query = queryset._chain()
+    del_query = queryset._chain()  # ty: ignore[missing-attribute] - missing from django-types
     del_query._for_write = True
     del_query.query.select_for_update = False
     del_query.query.select_related = False
@@ -840,9 +840,9 @@ def queryset_state(queryset: QuerySet[Any]) -> tuple[Any, ...]:
     query = queryset.query
     return (
         query.deferred_loading,
-        tuple(queryset._prefetch_related_lookups),
-        type(queryset._fetch_mode).__name__,
-        queryset._for_write,
+        tuple(queryset._prefetch_related_lookups),  # ty: ignore[missing-attribute] - missing from django-types
+        type(queryset._fetch_mode).__name__,  # ty: ignore[missing-attribute] - missing from django-types
+        queryset._for_write,  # ty: ignore[missing-attribute] - missing from django-types
         query.select_for_update,
         query.select_related,
         query.order_by,

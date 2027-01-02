@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reading.md source-sha256=5c2632a024ba -->
+<!-- i18n: source=docs/guide/reading.md source-sha256=e8efd10ceffd -->
 # 데이터 읽기
 
 `aq()`는 모든 QuerySet과 매니저를 감싼다. 평소처럼 체이닝한 뒤 평가를 `await`한다. SQL은 Django가 만들고 네이티브 async
@@ -83,25 +83,28 @@ async with contextlib.aclosing(aq(Book.objects.all()).aiterator(chunk_size=500))
 
 ```python
 from django.core.paginator import AsyncPaginator
+from django.http import JsonResponse
 
 
 async def book_list(request):
     paginator = AsyncPaginator(Book.aobjects.order_by("title", "pk"), per_page=25)
     page = await paginator.aget_page(request.GET.get("page"))
-    context = {
-        "books": await page.aget_object_list(),
-        "number": page.number,
-        "last": await paginator.anum_pages(),
-    }
-    return render(request, "books.html", context)
+    books = await page.aget_object_list()
+    return JsonResponse(
+        {
+            "books": [book.title for book in books],
+            "page": page.number,
+            "pages": await paginator.anum_pages(),
+        }
+    )
 ```
 
-한 페이지에 쿼리는 두 번이다. 전체 개수와 그 페이지의 행이다. 메서드는 모두 동작하고, 페이지나 paginator를 `async for`로 도는 것도 된다.
+쿼리는 전체 개수와 그 페이지의 행, 두 번이고 `prefetch_related()`가 있으면 그 쿼리가 더해진다. 같은 paginator에서 다른 페이지를 읽을 때는 개수를 다시 세지 않는다. paginator와 페이지의 메서드는 모두 동작하고, 둘 다 `async for`로 돌 수 있다.
 
 - 매니저가 아니라 QuerySet을 넘긴다. `AsyncPaginator(Book.aobjects, 25)`는 페이지를 읽을 때 `TypeError`를 낸다. 매니저는 슬라이싱할 수 없기 때문이다.
   `Book.aobjects.order_by("pk")`는 QuerySet이다. 정렬이 없으면 행이 빠지거나 두 번 나올 수 있어서 Django가 경고한다(`UnorderedObjectListWarning`).
-- 템플릿에서는 `await`를 쓸 수 없으니, 필요한 값은 위처럼 뷰에서 읽어 둔다. `aget_object_list()`를 부른 뒤에는 템플릿에서 페이지 자체를 반복할 수 있다.
-- Django의 `Paginator`는 동기식이라 이 QuerySet들을 넘기면 `SyncEvaluationError`를 낸다. `Book.objects`를 넘긴 `AsyncPaginator`는 스레드에서 Django의 연결로 쿼리한다.
+- 템플릿에서는 `await`를 쓸 수 없으니, 필요한 값은 뷰에서 읽어 넘긴다. `aget_object_list()`를 부른 뒤에는 템플릿에서 페이지 자체를 반복할 수 있다. 다만 `page.has_next` 같은 것은 거기에 없어서, 오류 없이 아무것도 표시되지 않는다.
+- Django의 `Paginator`는 동기식이라 이 QuerySet들을 넘기면 `SyncEvaluationError`를 낸다. `Book.objects`의 QuerySet을 넘긴 `AsyncPaginator`는 스레드에서 Django의 연결로 쿼리한다.
 - API 프레임워크에는 자체 페이지네이션이 있다. [API 프레임워크](api-frameworks-KO.md)를 본다.
 
 ## 자주 실행하는 쿼리: `declare()`

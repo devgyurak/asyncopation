@@ -12,10 +12,11 @@ from django.core.paginator import (
     InvalidPage,
     Paginator,
 )
+from django.template import Context, Engine
 
 from asyncopation import aq
 from harness.catalog.models import Book
-from tests.support.capture.counts import Counts, counted_async, counted_sync
+from tests.support.capture.counts import Counts, counted_async, counted_sync, thread_counted
 from tests.support.seeded import in_sync
 from tests.support.snapshot import snapshot_result
 
@@ -36,6 +37,11 @@ def _books() -> Any:
     return Book.objects.order_by("pk")
 
 
+def _eleven() -> Any:
+    """In pages of four, the last one has three rows: with ``orphans=3`` they join the page before."""
+    return _books()[:11]
+
+
 def _none() -> Any:
     return Book.objects.filter(pk=-1).order_by("pk")
 
@@ -52,8 +58,10 @@ CASES: dict[str, Case] = {
     "middle-page": Case(_books, 2),
     "last-page": Case(_books, -1),
     "one-page": Case(_books, 1, per_page=10_000),
-    "orphans-join-the-last-page": Case(_books, -1, options={"orphans": 3}),
-    "orphans-before-the-last-page": Case(_books, 1, options={"orphans": 3}),
+    "orphans-join-the-last-page": Case(_eleven, 2, options={"orphans": 3}),
+    "orphans-before-the-last-page": Case(_eleven, 1, options={"orphans": 3}),
+    "orphans-leave-no-third-page": Case(_eleven, 3, options={"orphans": 3}),
+    "too-many-rows-for-orphans": Case(_eleven, 3, options={"orphans": 2}),
     "no-rows": Case(_none, 1),
     "no-rows-not-allowed": Case(_none, 1, options={"allow_empty_first_page": False}),
     "no-rows-second-page": Case(_none, 2),
@@ -66,8 +74,6 @@ CASES: dict[str, Case] = {
     "get-without-a-number": Case(_books, None, method="get_page"),
     "get-of-no-rows": Case(_none, 5, method="get_page"),
 }
-ORPHANED = Case(lambda: _books()[:11], 2, per_page=4, options={"orphans": 3})
-"""Eleven rows in pages of four, where three rows are too few for a page: the second page has seven."""
 
 
 @dataclass(frozen=True)
@@ -135,14 +141,14 @@ def _django(case: Case, number: Any) -> Answers | tuple[str, str]:
     )
 
 
-async def _ours(case: Case, number: Any) -> Answers | tuple[str, str]:
+async def _ours(case: Case, number: Any, read: str) -> Answers | tuple[str, str]:
     paginator = AsyncPaginator(aq(case.build()), case.per_page, **case.options)
     try:
         page = await getattr(paginator, f"a{case.method}")(number)
     except InvalidPage as exc:
         return _failed(exc)
-    rows = [row async for row in page]
-    assert await page.aget_object_list() == rows  # has the rows of the loop, without a query
+    rows = [row async for row in page] if read == "loop" else await page.aget_object_list()
+    await page.aget_object_list()  # needed for len(); no query after the loop
     elided = paginator.aget_elided_page_range(page.number, on_each_side=1, on_ends=1)
     return Answers(
         snapshot_result(rows),
@@ -164,13 +170,14 @@ async def _ours(case: Case, number: Any) -> Answers | tuple[str, str]:
     )
 
 
-async def compared(case: Case) -> Compared:
+async def compared(case: Case, read: str = "loop") -> Compared:
+    """``read``: our rows come from ``async for`` over the page (``loop``) or from ``aget_object_list()`` (``list``)."""
     number = case.number
     if isinstance(number, int) and number < 0:
         paginator = Paginator(case.build(), case.per_page, **case.options)
         number += 1 + await in_sync(lambda: paginator.num_pages)
     django, django_queries = await in_sync(lambda: counted_sync(lambda: _django(case, number)))
-    ours, our_queries = await counted_async(lambda: _ours(case, number))
+    ours, our_queries = await counted_async(lambda: _ours(case, number, read))
     return Compared(django, ours, django_queries, our_queries)
 
 
@@ -183,3 +190,42 @@ async def every_page(per_page: int) -> tuple[list[Any], list[Any]]:
 
     paginator = AsyncPaginator(Book.aobjects.order_by("pk"), per_page)
     return await in_sync(django), [[book.title async for book in page] async for page in paginator]
+
+
+@dataclass(frozen=True)
+class Shown:
+    html: str
+    last: int
+    queries: Counts
+
+
+async def shown(given: str | None) -> tuple[str, Shown]:
+    """The view of the guide for ``?page=<given>``, with a template that loops over the page: (the titles that Django's
+    paginator has there, what ours shows)."""
+
+    def django() -> str:
+        page: Any = Paginator(Book.objects.order_by("title", "pk"), 25).get_page(given)
+        return "".join(f"[{book.title}]" for book in page)
+
+    async def view() -> tuple[str, int]:
+        paginator = AsyncPaginator(Book.aobjects.order_by("title", "pk"), per_page=25)
+        page = await paginator.aget_page(given)
+        await page.aget_object_list()
+        template = Engine().from_string("{% for book in page %}[{{ book.title }}]{% endfor %}")
+        return template.render(Context({"page": page})), await paginator.anum_pages()
+
+    (html, last), queries = await counted_async(view)
+    return await in_sync(django), Shown(html, last, queries)
+
+
+async def queries_of_django_s_queryset() -> tuple[Counts, Counts]:
+    """A page of ``AsyncPaginator`` over a QuerySet of ``Book.objects``: (queries of Asyncopation, queries of
+    Django's connection in its thread)."""
+
+    async def read() -> None:
+        page = await AsyncPaginator(_books(), 4).aget_page(1)
+        await page.aget_object_list()
+
+    async with thread_counted() as in_thread:
+        _, ours = await counted_async(read)
+    return ours, in_thread.counts

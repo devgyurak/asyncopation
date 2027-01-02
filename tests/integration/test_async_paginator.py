@@ -11,13 +11,20 @@ from django.core.paginator import (
 from asyncopation import SyncEvaluationError, aq
 from harness.catalog.models import Book
 from tests.support.capture.counts import counted_async
-from tests.support.paginated import CASES, ORPHANED, compared, every_page
+from tests.support.paginated import (
+    CASES,
+    compared,
+    every_page,
+    queries_of_django_s_queryset,
+    shown,
+)
 
 
+@pytest.mark.parametrize("read", ["loop", "list"])
 @pytest.mark.parametrize("name", CASES)
-async def test_a_page_answers_as_django_s(async_env, name):
+async def test_a_page_answers_as_django_s(async_env, name, read):
     # when
-    outcome = await compared(CASES[name])
+    outcome = await compared(CASES[name], read)
     # then
     assert outcome.ours == outcome.django
     assert outcome.our_queries == outcome.django_queries
@@ -32,10 +39,27 @@ async def test_a_page_takes_two_queries(async_env):
 
 async def test_orphans_are_on_the_last_page(async_env):
     # when
-    outcome = await compared(ORPHANED)
+    outcome = await compared(CASES["orphans-join-the-last-page"])
     # then
     assert outcome.ours == outcome.django
     assert outcome.our_length == 7
+
+
+@pytest.mark.parametrize("given", [None, "2", "x", "999"])
+async def test_the_view_of_the_guide_takes_two_queries(async_env, given):
+    # when
+    django, ours = await shown(given)
+    # then
+    assert ours.html == django
+    assert ours.last > 2
+    assert ours.queries == (("default", 2),)
+
+
+async def test_a_queryset_of_django_is_read_on_django_s_connection(async_env):
+    # when
+    ours, in_thread = await queries_of_django_s_queryset()
+    # then
+    assert (ours, in_thread) == ((("default", 0),), (("default", 2),))
 
 
 async def test_a_loop_over_the_paginator_gives_every_page(async_env):

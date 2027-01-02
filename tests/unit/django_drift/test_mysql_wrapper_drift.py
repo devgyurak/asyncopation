@@ -56,7 +56,7 @@ def test_ported_attributes_have_the_same_values_as_django(scenario):
     assert diffs == {}
 
 
-def test_ported_attributes_are_the_same_kind_of_descriptor_as_in_django():
+def test_django_has_the_ported_attributes_as_the_expected_kind_of_descriptor():
     # when
     diffs = kind_diffs(PORTED_DESCRIPTORS)
     # then

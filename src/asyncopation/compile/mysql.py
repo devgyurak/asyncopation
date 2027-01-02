@@ -15,6 +15,8 @@ query (``mysql_server_data``) is injected from a frozen ``MySQLServerInfo``.
 # - `_lazy_re_compile` is a plain ``re.compile`` (``django.utils.regex_helper`` is not public API).
 # - The "Unable to determine MySQL version" message is an f-string instead of ``%`` formatting
 #   (same text).
+# Django main (6.2) has `data_type_check_constraints` as a plain dict with the same entries
+# (django/django@de3886e01); the port keeps the cached property of 6.1.
 #
 # Members of Django's ``DatabaseWrapper`` that are NOT ported (compile-only, nothing connects):
 # ``SchemaEditorClass`` and ``validation_class`` (never used while compiling), the connection-bound

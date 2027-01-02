@@ -15,6 +15,7 @@ from collections.abc import Callable, Generator, Mapping
 from typing import Any
 from unittest import mock
 
+import django
 import pytest
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.backends.mysql.features import DatabaseFeatures
@@ -49,6 +50,9 @@ EXPECTED_PORTED: frozenset[str] = frozenset(
         "sql_mode",
     }
 )
+# Cached properties of Django 6.1, ported as such, and the version of Django from which each is a plain
+# dict with the same entries (django/django@de3886e01).
+PLAIN_DICT_SINCE: dict[str, tuple[int, int]] = {"data_type_check_constraints": (6, 2)}
 # Ported by the asyncmy driver (`drivers/mysql/settings.py`), not composed into the compile wrapper.
 DRIVER_PORTED = frozenset({"get_connection_params", "init_connection_state"})
 type Outcome = tuple[Any, ...]
@@ -123,6 +127,16 @@ def kind_of(cls: type, name: str) -> str:
     return type(descriptor).__name__
 
 
+def is_plain_dict(name: str, version: tuple[Any, ...] = django.VERSION) -> bool:
+    """Whether Django `version` has the ported cached property `name` as a plain dict."""
+    return name in PLAIN_DICT_SINCE and version[:2] >= PLAIN_DICT_SINCE[name]
+
+
+def expected_kind(name: str, version: tuple[Any, ...] = django.VERSION) -> str:
+    """The descriptor kind `name` has in the wrapper of Django `version`: the one of our port, or a dict."""
+    return "dict" if is_plain_dict(name, version) else kind_of(MySQLCompileWrapper, name)
+
+
 def attribute_diffs(real: Any, ours: Any, names: list[str]) -> dict[str, tuple[Outcome, Outcome]]:
     diffs: dict[str, tuple[Outcome, Outcome]] = {}
     for name in names:
@@ -141,12 +155,12 @@ def _read(wrapper: Any, name: str) -> Outcome:
 
 
 def kind_diffs(names: list[str]) -> dict[str, tuple[str, str]]:
-    """Attributes whose descriptor kind differs between Django's class and ours."""
+    """Attributes whose descriptor kind in Django's class is not the one expected from ours."""
     real = real_class()
     return {
-        name: (kind_of(real, name), kind_of(MySQLCompileWrapper, name))
+        name: (kind_of(real, name), expected_kind(name))
         for name in names
-        if kind_of(real, name) != kind_of(MySQLCompileWrapper, name)
+        if kind_of(real, name) != expected_kind(name)
     }
 
 

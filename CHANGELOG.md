@@ -4,6 +4,9 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Added
+- **`manage.py check` warns about a QuerySet class that changes the rows while Django reads them** (`asyncopation.W004`): an override of `_fetch_all()`, `_prefetch_related_objects()`, `__iter__()`, `aiterator()` or `__aiter__()`, or an `aiterator()` of a manager class. Asyncopation does not call these, so the rows can differ from Django's; what happens when you read has not changed. The guide says what to do, how to silence the warning, and what the check cannot see ([reading](https://github.com/devgyurak/asyncopation/blob/develop/docs/guide/reading.md#classes-that-change-the-rows-while-they-are-read), #195).
+
 ## [0.2.1] - 2027-01-02
 
 **A fix for MySQL and MariaDB, support for Python 3.15, and a website for the documentation.** Update if you use MySQL or MariaDB: a server that stopped answering could hold up the start of your application without end. If your server or your `init_command` is slow, read the entry under Changed first. Nothing changes in the library for PostgreSQL and Oracle.

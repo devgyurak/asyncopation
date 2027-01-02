@@ -83,7 +83,7 @@ views keep using Django's connection, in a thread when called from async code. S
   manager class, without a [declared async version](writing.md#queryset-and-manager-classes-with-their-own-methods), overrides of the internal steps `_insert()`, `_batched_insert()`, `_raw_delete()` and `_earliest()`, and relation
   descriptors of your own.
 - Not called, without an error: a `count()` or another read method that a **manager** class overrides, and an `iterator()`: Django's `acount()` and `aiterator()` do not
-  call them either. Three more are not called either, although **Django does call them**: an override of `_fetch_all()`, `__iter__()`, `aiterator()` or `__aiter__()`, a method set on a QuerySet instance, and one that a package patches onto Django's `QuerySet` class itself. Check the packages that you use for them. `get_queryset()` and chaining methods of your own apply.
+  call them either. Three more are not called either, although **Django does call them**: an override of `_fetch_all()`, `_prefetch_related_objects()`, `__iter__()`, `aiterator()` or `__aiter__()` ([`manage.py check` names many of them](reading.md#classes-that-change-the-rows-while-they-are-read)), a method set on a QuerySet instance, and one that a package patches onto Django's `QuerySet` class itself. Check the packages that you use for them. `get_queryset()` and chaining methods of your own apply.
 - A custom `on_delete` handler gets a collector that records, which has [a part of Django's methods](writing.md#your-own-code-in-a-deletion).
 - A cancelled statement on MySQL and MariaDB goes on running on the server, unless you turn on
   `kill_on_cancel` ([MySQL](mysql.md)). On Oracle a statement that waits for a lock goes on too ([Oracle](oracle.md#cancelled-statements)).

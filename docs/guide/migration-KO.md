@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/migration.md source-sha256=5dd86faf5295 -->
+<!-- i18n: source=docs/guide/migration.md source-sha256=381a17de232b -->
 # Django 기본 async ORM에서 옮겨오기
 
 Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레드에서(`sync_to_async`), 요청마다 한 번에 하나씩
@@ -78,7 +78,7 @@ Django의 `aget()`, `acreate()`, `asave()`, `async for`는 동기 ORM을 스레�
   [async 버전을 선언](writing-KO.md#메서드를-오버라이드한-queryset과-매니저-클래스)하지 않은 `save()`, `delete()`, QuerySet과 매니저 클래스의 읽기·쓰기 메서드의 오버라이드, 내부 단계 `_insert()`, `_batched_insert()`, `_raw_delete()`, `_earliest()`의
   오버라이드, 직접 만든 관계 디스크립터.
 - 오류 없이 호출되지 않는 것: **매니저** 클래스에서 오버라이드한 `count()` 같은 읽기 메서드와 `iterator()`. Django의 `acount()`와 `aiterator()`도 이것을 호출하지
-  않는다. `_fetch_all()`, `__iter__()`, `aiterator()`, `__aiter__()`의 오버라이드, QuerySet 인스턴스에 직접 붙인 메서드, 패키지가 Django의 `QuerySet` 클래스 자체를 패치한 메서드도 호출되지 않는데, 이것은 **Django라면 호출한다**. 쓰고 있는 패키지에 있는지 확인한다. `get_queryset()`과 직접 만든 체이닝 메서드는 적용된다.
+  않는다. `_fetch_all()`, `_prefetch_related_objects()`, `__iter__()`, `aiterator()`, `__aiter__()`의 오버라이드([상당수는 `manage.py check`가 알려 준다](reading-KO.md#읽는-동안-행을-바꾸는-클래스)), QuerySet 인스턴스에 직접 붙인 메서드, 패키지가 Django의 `QuerySet` 클래스 자체를 패치한 메서드도 호출되지 않는데, 이것은 **Django라면 호출한다**. 쓰고 있는 패키지에 있는지 확인한다. `get_queryset()`과 직접 만든 체이닝 메서드는 적용된다.
 - 직접 만든 `on_delete` 핸들러는 기록하는 collector를 받으며, 거기에는 [Django 메서드의 일부](writing-KO.md#삭제에서-실행되는-직접-만든-코드)만 있다.
 - MySQL과 MariaDB에서 취소된 문장은 `kill_on_cancel`을 켜지 않으면 서버에서 계속 실행된다([MySQL](mysql-KO.md)). Oracle에서는 락을 기다리는 문장이 계속된다([Oracle](oracle-KO.md#취소된-문장)).
 - **MySQL과 MariaDB의 로그인 제한 시간.** `OPTIONS["connect_timeout"]`은 `setup()`(과 첫 쿼리)의 `init_command`와 프로브

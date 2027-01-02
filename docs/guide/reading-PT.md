@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reading.md source-sha256=4ae7de646ccb -->
+<!-- i18n: source=docs/guide/reading.md source-sha256=b9a3607411b7 -->
 # Leitura de dados
 
 `aq()` envolve qualquer QuerySet ou manager. Encadeie-o como de costume e use `await` na avaliação: o Django gera o SQL e um
@@ -176,6 +176,22 @@ class BookQuerySet(models.QuerySet):
 - Um prefetch, uma exclusão ou uma escrita que precisa carregar uma chave que você adiou (`only()`, `defer()`) faz isso com uma única consulta para todos os objetos. Um manager base com um `get()` próprio ou um `aget()` próprio marcado é recusado nesse caso: selecione a chave ou carregue-a antes com `afetch(obj, "author_id")`.
 - Um `count()` que só uma classe de **manager** sobrescreve não é chamado, como no `acount()` do Django. Um `acount()` marcado de uma classe de manager é chamado.
 - Uma [consulta declarada](#consultas-executadas-com-frequência-declare) recusa `aget()` e `afirst()` quando a classe tem os seus próprios: use `aq(qs)` nesse caso.
+
+## Classes que mudam as linhas durante a leitura
+
+Algumas classes de QuerySet sobrescrevem `_fetch_all()`, `_prefetch_related_objects()`, `__iter__()`, `aiterator()` ou `__aiter__()` para mudar as linhas que o Django leu.
+O Asyncopation não chama esses métodos quando lê linhas, e não lança erro, porque alguns não mudam nada ou só mudam em certos casos. As linhas podem então ser diferentes das do Django.
+`manage.py check` avisa sobre eles (`asyncopation.W004`), e também sobre uma classe de manager com um `aiterator()` próprio, com o nome do modelo, da classe e do método:
+
+- Veja o que o método faz. O que o SQL pode fazer vai em `get_queryset()` ou `annotate()`, que são aplicados. Se não, faça depois de `alist()`, ou leia com o QuerySet do Django.
+- Se a sobrescrita não afeta o que você lê, silencie o aviso nos settings. O Django o silencia para todos os modelos:
+
+```python
+SILENCED_SYSTEM_CHECKS = ["asyncopation.W004"]
+```
+
+- A verificação olha os managers dos modelos com `aobjects` e dos `AsyncModel`. Ela não vê código que só usa `aq()` com outros modelos, um manager que um descritor cria ao ser lido (`history` do django-simple-history),
+  um método definido em uma instância de QuerySet nem um pacote que altera a própria classe `QuerySet` do Django.
 
 ## SQL puro: `raw()`
 

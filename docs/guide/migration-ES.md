@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/migration.md source-sha256=5dd86faf5295 -->
+<!-- i18n: source=docs/guide/migration.md source-sha256=381a17de232b -->
 # Migrar desde el ORM asíncrono del núcleo de Django
 
 `aget()`, `acreate()`, `asave()` y `async for` de Django ejecutan el ORM síncrono en un hilo
@@ -81,7 +81,7 @@ síncronas siguen usando la conexión de Django, en un hilo cuando se llaman des
   manager, sin una [versión asíncrona declarada](writing-ES.md#clases-queryset-y-manager-con-métodos-propios); las sobrescrituras de los pasos internos `_insert()`, `_batched_insert()`, `_raw_delete()` y `_earliest()`; y los
   descriptores de relación propios.
 - No se llaman, sin que haya un error: un `count()` u otro método de lectura que sobrescribe una clase **manager**, y un `iterator()`; `acount()` y `aiterator()` de Django tampoco
-  los llaman. Hay tres más que tampoco se llaman, aunque **Django sí los llama**: una sobrescritura de `_fetch_all()`, `__iter__()`, `aiterator()` o `__aiter__()`, un método asignado a una instancia de QuerySet y uno que un paquete aplica como parche a la propia clase `QuerySet` de Django. Revisa si los paquetes que usas los tienen. `get_queryset()` y tus propios métodos encadenables sí se aplican.
+  los llaman. Hay tres más que tampoco se llaman, aunque **Django sí los llama**: una sobrescritura de `_fetch_all()`, `_prefetch_related_objects()`, `__iter__()`, `aiterator()` o `__aiter__()` ([`manage.py check` señala muchas de ellas](reading-ES.md#clases-que-cambian-las-filas-al-leerlas)), un método asignado a una instancia de QuerySet y uno que un paquete aplica como parche a la propia clase `QuerySet` de Django. Revisa si los paquetes que usas los tienen. `get_queryset()` y tus propios métodos encadenables sí se aplican.
 - Un handler `on_delete` propio recibe un collector que solo registra las llamadas y tiene [una parte de los métodos del de Django](writing-ES.md#tu-propio-código-en-una-eliminación).
 - Una sentencia cancelada en MySQL y MariaDB se sigue ejecutando en el servidor, a menos que actives
   `kill_on_cancel` ([MySQL](mysql-ES.md)). En Oracle, una sentencia que espera un bloqueo también continúa ([Oracle](oracle-ES.md#sentencias-canceladas)).

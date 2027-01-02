@@ -32,11 +32,10 @@ from django.db.models import (
 )
 from django.db.models.expressions import DatabaseDefault  # ty: ignore[missing-module-member] - missing from django-types
 from django.db.models.functions import Coalesce
-from django.db.models.manager import BaseManager
 from django.db.models.query_utils import DeferredAttribute
 from django.db.models.sql.subqueries import InsertQuery, UpdateQuery
 
-from asyncopation._django.managers import is_django_copy, manager_definitions
+from asyncopation._django.managers import is_django_copy, manager_definitions, queryset_class_of
 from asyncopation._django.overrides import Own, bypassed, is_async_model, nearest
 from asyncopation._django.versions import declares_version, is_marked
 
@@ -161,7 +160,7 @@ def refuse_steps(model: Any, what: str) -> None:
             raise _step_error(what, model, f"the model overrides {name}()")
     for table in (model._meta.concrete_model, *model._meta.all_parents):
         manager = table._base_manager
-        queryset_class = _queryset_class(manager)
+        queryset_class = queryset_class_of(manager)
         for name in _queryset_steps(table._meta, model._meta.select_on_save):
             if getattr(queryset_class, name) is not vars(QuerySet)[name]:
                 raise _step_error(
@@ -199,12 +198,6 @@ def _queryset_steps(meta: Any, select_on_save: bool) -> list[str]:
     if meta.order_with_respect_to:
         names.append("aggregate")
     return names
-
-
-def _queryset_class(manager: Any) -> Any:
-    if type(manager).get_queryset is BaseManager.get_queryset:
-        return manager._queryset_class
-    return type(manager.get_queryset())
 
 
 def _step_error(what: str, model: Any, problem: str) -> NotImplementedError:

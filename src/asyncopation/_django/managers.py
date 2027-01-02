@@ -28,6 +28,7 @@ __all__ = [
     "is_queryset_copy",
     "is_queryset_only",
     "manager_definitions",
+    "queryset_class_of",
 ]
 
 # `co_qualname` of the copies `_get_queryset_methods` makes (a drift test pins it).
@@ -126,3 +127,10 @@ def is_django_copy(value: Any, name: str) -> bool:
         and value.__code__ is MANAGER_METHOD_CODE
         and value.__name__ == name
     )
+
+
+def queryset_class_of(manager: Any) -> Any:
+    """The class of the QuerySets of ``manager``. A ``get_queryset()`` of the project is called for it."""
+    if type(manager).get_queryset is BaseManager.get_queryset:
+        return manager._queryset_class
+    return type(manager.get_queryset())

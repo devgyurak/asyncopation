@@ -1539,8 +1539,22 @@ verified_against = "6.1.4"
 [[attribute]]
 owner = "django.db.models.manager.Manager"
 names = ["_queryset_class"]
-used_by = ["src/asyncopation/_django/managers.py"]
-reason = "The QuerySet class `BaseManager.from_queryset()` builds a manager class from: Django keeps its `queryset_only` methods off the manager (`is_queryset_only`, ADR-0013 Decision 1)"
+used_by = ["src/asyncopation/_django/managers.py", "src/asyncopation/_django/own_iteration.py"]
+reason = "The QuerySet class `BaseManager.from_queryset()` builds a manager class from: Django keeps its `queryset_only` methods off the manager (`is_queryset_only`, ADR-0013 Decision 1); the steps of `save()` and the system check `asyncopation.W004` look at its methods (`queryset_class_of`, ADR-0023 Decision 11)"
+verified_against = "6.1.4"
+
+[[attribute]]
+owner = "django.db.models.options.Options"
+names = ["managers"]
+used_by = ["src/asyncopation/_django/own_iteration.py"]
+reason = "Every manager of a model, the inherited ones too: where the system check `asyncopation.W004` looks for overrides (ADR-0023 Decision 11)"
+verified_against = "6.1.4"
+
+[[attribute]]
+owner = "django.db.models.query.QuerySet"
+names = ["_fetch_all", "_prefetch_related_objects", "__iter__", "aiterator", "__aiter__"]
+used_by = ["src/asyncopation/_django/own_iteration.py"]
+reason = "Identity only: the methods that Django calls when it reads rows and the engine goes around. The system check `asyncopation.W004` names a class that overrides one (ADR-0023 Decision 11)"
 verified_against = "6.1.4"
 
 # Reused as is: the engine's SendSignal request awaits `Signal.asend` (ADR-0013 Decision 7). Its AST

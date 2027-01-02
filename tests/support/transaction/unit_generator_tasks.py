@@ -356,7 +356,8 @@ async def outer_block_after_a_foreign_inner_step(env: ExecEnv) -> SecondStep:
 @dataclass(frozen=True)
 class EndedInAnotherBlock:
     ready: bool
-    """Whether the ``owner`` was in the state the scenario names before the other task began."""
+    """Whether the connection of the ``owner`` was returned (``"gone"``) or still in flight (the others)
+    before the other task began."""
     refused: BaseException | None
     """What running the generator to its end raised."""
     sent: list[str]

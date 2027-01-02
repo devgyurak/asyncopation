@@ -7,7 +7,6 @@ import regular from '@fontsource/ibm-plex-sans-kr/400.css?url&no-inline';
 import semibold from '@fontsource/ibm-plex-sans-kr/600.css?url&no-inline';
 
 const { entry, lang } = Astro.locals.starlightRoute;
-const share = new URL('/share.png', Astro.site).href;
 const korean = lang === 'ko';
 const home = entry.data.template === 'splash' && entry.id !== '404';
 const owner = site.repository.slice(0, site.repository.lastIndexOf('/'));
@@ -36,11 +35,6 @@ const about = {
 {[sans, mono].map((href) => <link rel="preload" {href} as="font" type="font/woff2" crossorigin />)}
 <link rel="icon" href="/favicon.ico" sizes="32x32" />
 <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-<meta property="og:image" content={share} />
-<meta property="og:image:width" content="1200" />
-<meta property="og:image:height" content="630" />
-<meta property="og:image:alt" content="Asyncopation: truly asynchronous execution for the Django ORM" />
-<meta name="twitter:image" content={share} />
 <link rel="manifest" href="/site.webmanifest" />
 {/* The colour of the browser around the page follows the theme of the page, which is dark without a script. */}
 <meta name="theme-color" content="#17171F" />

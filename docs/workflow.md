@@ -194,6 +194,10 @@ read, on a new guide that has no description there or no place in the menu (`web
 section whose heading is not `## [X.Y.Z] - YYYY-MM-DD`, and on a tag that has no section. The sections of pre-releases
 and `## [Unreleased]` are allowed and not shown.
 
+**Pictures of shared links.** `website/assets/share.html` is the source of `share.png` and `share-es.png`, `-ko` and `-pt`; its first lines say how to
+make them again. The build fails when a page does not have the one of its language. GitHub's social preview of the repository is set by hand
+in its settings; `share.png` is large enough for it (GitHub recommends 1280 x 640).
+
 **Look at it.** `make website`, then `make website-dev` for http://localhost:4321. Search works only in the built site:
 `cd website && npm run preview`.
 

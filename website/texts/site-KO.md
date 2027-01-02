@@ -1,4 +1,4 @@
-<!-- i18n: source=website/texts/site.md source-sha256=191b4bbaab28 -->
+<!-- i18n: source=website/texts/site.md source-sha256=4951ea3b29b8 -->
 # 웹사이트 문구
 
 저장소 문서에 없는 웹사이트 문구. `scripts/content.mjs`가 읽는다. 한 줄에 문구 하나이고, 이름은 모든 언어에서 같다.
@@ -51,6 +51,7 @@
 - `search.name`: Django용 Asyncopation
 - `search.home.title`: Asyncopation: Django ORM을 위한 진짜 비동기 실행 계층
 - `search.home`: SQL은 여전히 Django가 만든다. Asyncopation은 PostgreSQL, MySQL, MariaDB, Oracle에서 비동기로 실행만 한다. 스레드 없이, 이벤트 루프만으로.
+- `search.share`: Asyncopation: Django ORM을 위한 진짜 비동기 실행 계층
 - `search.releases`: Django ORM의 비동기 실행 계층 Asyncopation의 전체 릴리스: 새 기능, 수정, 보안 안내, 호환되지 않는 변경. 영어로만 제공한다.
 - `search.setup`: PostgreSQL, MySQL, MariaDB, Oracle용 Asyncopation을 설치하고, Django 프로젝트의 ASGI 애플리케이션을 감싸고, 커넥션 풀 크기를 정하는 방법.
 - `search.migration`: aget(), asave(), sync_to_async를 쓰는 Django 프로젝트를 뷰 하나씩 Asyncopation으로 옮기는 방법. 바꿀 호출, 다르게 동작하는 것, 알려진 제한.

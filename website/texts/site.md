@@ -50,6 +50,7 @@ What the pages of the website say beside the documents of the repository. `scrip
 - `search.name`: Asyncopation for Django
 - `search.home.title`: Asyncopation: truly async execution for the Django ORM
 - `search.home`: Django still writes the SQL. Asyncopation just runs it async, on PostgreSQL, MySQL, MariaDB and Oracle. No threads, only the event loop.
+- `search.share`: Asyncopation: truly asynchronous execution for the Django ORM
 - `search.releases`: All releases of Asyncopation, the async execution layer for the Django ORM: new features, fixes, security notes and breaking changes.
 - `search.setup`: Install Asyncopation for PostgreSQL, MySQL, MariaDB or Oracle, wrap the ASGI application of your Django project, and size the connection pools.
 - `search.migration`: Move a Django project from aget(), asave() and sync_to_async to Asyncopation, one view at a time: what to change and what behaves differently.

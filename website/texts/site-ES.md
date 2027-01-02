@@ -1,4 +1,4 @@
-<!-- i18n: source=website/texts/site.md source-sha256=191b4bbaab28 -->
+<!-- i18n: source=website/texts/site.md source-sha256=4951ea3b29b8 -->
 # Textos del sitio web
 
 Lo que dicen las páginas del sitio web además de los documentos del repositorio. `scripts/content.mjs` lo lee: un texto por línea y los mismos nombres en cada idioma.
@@ -51,6 +51,7 @@ Lo que dicen las páginas del sitio web además de los documentos del repositori
 - `search.name`: Asyncopation para Django
 - `search.home.title`: Asyncopation: ejecución asíncrona real para el ORM de Django
 - `search.home`: Django sigue construyendo el SQL. Asyncopation solo lo ejecuta de forma asíncrona en PostgreSQL, MySQL, MariaDB y Oracle. Sin hilos, solo el event loop.
+- `search.share`: Asyncopation: ejecución verdaderamente asíncrona para el ORM de Django
 - `search.releases`: Todas las versiones de Asyncopation, la capa de ejecución asíncrona para el ORM de Django: novedades, correcciones, seguridad y cambios incompatibles.
 - `search.setup`: Instala Asyncopation para PostgreSQL, MySQL, MariaDB u Oracle, envuelve la aplicación ASGI de tu proyecto Django y ajusta los pools de conexiones.
 - `search.migration`: Migra un proyecto Django de aget(), asave() y sync_to_async a Asyncopation, vista por vista: qué cambiar y qué se comporta de otra manera.

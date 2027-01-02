@@ -1,16 +1,25 @@
 <!doctype html>
-<!-- The picture of a shared link, 1200 x 630. After a change, take a screenshot of it as share.png. -->
+<!-- The pictures of a shared link, 1200 x 630, one for each language. After a change, take a screenshot of
+     share.html#en as share.png, and of #es, #ko and #pt as share-es.png, share-ko.png and share-pt.png.
+     The fonts are there after `make website`. -->
 <meta charset="utf-8">
+<link rel="stylesheet" href="../node_modules/@fontsource/ibm-plex-sans-kr/600.css">
 <style>
   @font-face { font-family: Plex; font-weight: 100 700; src: url(../node_modules/@fontsource-variable/ibm-plex-sans/files/ibm-plex-sans-latin-wght-normal.woff2); }
-  body { box-sizing: border-box; width: 1200px; height: 630px; margin: 0; padding: 56px 80px; background: #17171f; color: #fff; font: 600 84px/1.02 Plex; letter-spacing: -0.04em; }
+  body { box-sizing: border-box; width: 1200px; height: 630px; margin: 0; padding: 56px 80px; overflow: hidden; background: #17171f; color: #fff; }
   img { display: block; width: 330px; margin: 0 0 40px -4px; }
+  h1 { height: 257px; margin: 0; font: 600 84px/1.02 Plex, 'IBM Plex Sans KR'; letter-spacing: -0.04em; white-space: nowrap; }
+  h1:not(:target) { display: none; }
+  h1:lang(ko) { line-height: 1.2; letter-spacing: -0.035em; }
   div { display: flex; gap: 8px; margin-top: 8px; }
   i { height: 28px; background: #4a515b; clip-path: polygon(11.6px 0, 100% 0, calc(100% - 11.6px) 100%, 0 100%); }
   .ours i { background: #44b78b; }
 </style>
 <img src="../../branding/logo/asyncopation-horizontal-on-dark.svg" alt="">
-Truly asynchronous<br>execution for<br>the Django ORM
+<h1 id="en" lang="en">Truly asynchronous<br>execution for<br>the Django ORM</h1>
+<h1 id="es" lang="es">Ejecución<br>verdaderamente asíncrona<br>para el ORM de Django</h1>
+<h1 id="ko" lang="ko">Django ORM을 위한<br>진짜 비동기 실행 계층</h1>
+<h1 id="pt" lang="pt">Execução realmente<br>assíncrona para<br>o ORM do Django</h1>
 <div style="margin-top: 44px"><i style="width: 348px"></i><i style="width: 260px; margin-left: -12px"></i><i style="width: 410px; margin-left: -12px"></i></div>
 <div class="ours"><i style="width: 348px"></i></div>
 <div class="ours"><i style="width: 260px"></i></div>

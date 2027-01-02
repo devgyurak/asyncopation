@@ -1,5 +1,6 @@
 // Fails when a page in dist/ points to a page, a file or an anchor of the site that does not exist, or when the
-// inline code of a document is not in its page exactly as it is written there.
+// inline code of a document is not in its page exactly as it is written there. Also when a page does not have the
+// picture for a shared link, and the text for it, in its language.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,12 +21,25 @@ for (const name of readdirSync(DIST, { recursive: true })) {
   const html = readFileSync(join(DIST, name), 'utf8');
   const ids = new Set([...html.matchAll(/\sid="([^"]*)"/g)].map(([, id]) => decode(id)));
   const links = [...html.matchAll(/\s(?:href|src)="([^"]*)"/g)].map(([, url]) => decode(url));
+  const shared = [...html.matchAll(/<meta (?:property|name)="(og:image|og:image:alt|twitter:image)" content="([^"]*)"/g)].map(([, name, value]) => [name, decode(value)]);
+  links.push(...shared.filter(([name]) => name !== 'og:image:alt').map(([, url]) => url));
   const code = new Set([...html.matchAll(/<code[^>]*>(.*?)<\/code>/gs)].map(([, text]) => flat(decode(text.replace(/<[^>]*>/g, '')))));
-  pages.set(`/${name.replace(/index\.html$/, '')}`, { ids, links, code, alerts: /\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/.test(html.replace(/<(pre|code|button)\b.*?<\/\1>/gs, '')) });
+  pages.set(`/${name.replace(/index\.html$/, '')}`, { ids, links, shared, code, alerts: /\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/.test(html.replace(/<(pre|code|button)\b.*?<\/\1>/gs, '')) });
 }
 
 const problems = new Set();
 for (const [path, { alerts }] of pages) if (alerts) problems.add(`${path}: an alert box of GitHub is shown as text`);
+const texts = JSON.parse(readFileSync(new URL('../src/generated/texts.json', import.meta.url), 'utf8'));
+for (const [path, { shared }] of pages) {
+  // By the address, as src/route.ts could be wrong about the language. Release notes are English at every address.
+  const language = path.match(/^\/([a-z]{2})\/(?!releases\/\d)/)?.[1] ?? 'en';
+  const image = `${ORIGIN}/${language === 'en' ? 'share' : `share-${language}`}.png`;
+  const expected = { 'og:image': image, 'og:image:alt': texts[language]?.search.share, 'twitter:image': image };
+  for (const [name, value] of Object.entries(expected)) {
+    const values = shared.filter(([other]) => other === name).map(([, other]) => other);
+    if (values.length !== 1 || values[0] !== value) problems.add(`${path}: ${name} is not ${value}, once`);
+  }
+}
 let checked = 0;
 for (const [path, { links }] of pages) {
   for (const link of links) {

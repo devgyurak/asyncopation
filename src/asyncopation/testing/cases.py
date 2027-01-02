@@ -41,6 +41,7 @@ class RollbackTestCase(TestCase):
     """
 
     async_client_class = AsyncClient
+    async_client: AsyncClient
 
     rollback_timeout: float | None = DEFAULT_TIMEOUT
     """``timeout`` of ``rolled_back()``."""

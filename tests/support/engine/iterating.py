@@ -65,7 +65,7 @@ async def iterate_locked_books(env: CompileEnv, *, pinned: bool) -> tuple[list[i
 
 async def modes_of_prefetched_books(env: CompileEnv) -> set[str]:
     """The modes of the books an ``aiterator()`` prefetches through a QuerySet in ``FETCH_ONE``."""
-    books = Book.objects.only("title", "author").fetch_mode(FETCH_ONE)
+    books = Book.objects.only("title", "author").fetch_mode(FETCH_ONE)  # ty: ignore[missing-attribute] - missing from django-types
     env.default.queue([(10, "ann"), (11, "bob")])
     env.default.queue(list(BOOK_ROWS))
     authors = Author.objects.only("name").prefetch_related(Prefetch("books", books, to_attr="held"))

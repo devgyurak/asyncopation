@@ -12,7 +12,7 @@ class NativePagination(LimitOffsetPagination):
     async def paginate_queryset(self, queryset, request, **params):
         return await super().paginate_queryset(aq(queryset).all(), request, **params)
 
-    # The next two are private methods of django-bolt 0.14.
+    # The next two are private methods of django-bolt 0.14.1.
     async def _get_queryset_count(self, queryset):
         return await queryset.acount()
 

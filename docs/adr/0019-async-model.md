@@ -11,6 +11,7 @@
   marks in those ADRs were added when this one was accepted (2026-12-25).
 - Amended: 2026-12-25 (#132, PR #137) - Decisions 3, 4 and 6 (`adelete(obj)` calls a model's own `adelete()`; the mark works for `adelete()` too); decided by [ADR-0023](0023-declared-async-overrides.md); approved by: maintainer (@devgyurak), 2026-12-25 (approval of every open ADR text before 0.1.0); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0023, 2026-12-25, required changes applied)
 - Amended: 2026-12-26 (#147, PR #150) - Decision 5 (a `get()` of the QuerySet class is called through its declared version); decided by [ADR-0023](0023-declared-async-overrides.md) Decision 11; approved by: maintainer (@devgyurak), 2026-12-26 (approval of the texts of PR #149 and PR #150 before the merge of #150); architect verdict: APPROVE (architect review 2026-12-26)
+- Amended: 2027-01-02 (#191, PR #198) - Consequences (the type-checker note now names why type checkers still see `Model`'s methods: ours are plain functions returning a coroutine and set `alters_data`; django-types 0.25.0 matches Django 6.1's keyword-only `asave()` signature); approved by: maintainer (@devgyurak), 2027-01-02 (confirmed in the session that wrote PR #198); architect verdict: APPROVE WITH CHANGES (architect review 2027-01-02, required changes applied)
 
 ## Context
 `await book.asave()`, `book.adelete()` and `book.arefresh_from_db()` are Django's documented names. They run the
@@ -77,8 +78,11 @@ Option C.
 - A migration that creates such a model imports `asyncopation`: a project that removes the package edits it.
 - Code of other packages that calls `obj.asave()` changes connection with the model. Inside Django's `transaction.atomic()`,
   and so in a `TestCase`, that write is outside the transaction and is not rolled back.
-- Type checkers see the methods of `Model`: the stubs still allow positional arguments, and ours in front of them would be
-  reported for every model.
+- Type checkers see the methods of `Model`: ours are plain functions returning a coroutine, incompatible with `Model`'s
+  `async def` methods (reported on every `AsyncModel` subclass), and set `alters_data` on that function type (reported on the
+  assignment), so they stay behind `if not TYPE_CHECKING:`. *Amended 2027-01-02 (#191, PR #198): django-types 0.25.0 now
+  matches Django 6.1's keyword-only `asave()` signature; the earlier "stubs still allow positional arguments" reason no
+  longer holds.*
 
 ## Validation
 - `tests/unit/writes/test_async_model.py`: signatures, every combination of Decision 3, the order of the bases, the checks,

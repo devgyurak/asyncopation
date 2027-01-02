@@ -347,7 +347,7 @@ def main() -> None:
     pk = Book.objects.order_by("pk").values_list("pk", flat=True)[0]  # sync, before the loop starts
     from django.db import connection
 
-    pg_version = connection.pg_version if connection.vendor == "postgresql" else None  # sync probe
+    pg_version = connection.pg_version if connection.vendor == "postgresql" else None  # ty: ignore[missing-attribute] - missing from django-types (sync probe)
     only = {s for s in args.only.split(",") if s}
     unknown = sorted(
         only

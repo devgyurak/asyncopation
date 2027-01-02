@@ -947,7 +947,7 @@ def _django_side(
         inner = contextlib.nullcontext() if commit else transaction.atomic(using=ALIAS)
         failed: list[str] = []
         with (
-            connections[ALIAS].execute_wrapper(_failures(failed)),  # ty: ignore[invalid-context-manager]
+            connections[ALIAS].execute_wrapper(_failures(failed)),
             fresh_capture(ALIAS) as captured,
         ):
             try:

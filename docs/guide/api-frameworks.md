@@ -6,7 +6,7 @@ async view. What the frameworks do on their own (pagination, generic views, savi
 `aq()` QuerySet; for that this page has small adapters to copy.
 
 It builds the same small API with each: list books, read one, and add one with an API key. The code is the project in
-[`examples/api_frameworks`](../../examples/api_frameworks/README.md), tested with django-modern-rest 0.17, django-ninja 1.8, django-bolt 0.14 and adrf 0.1.14 (Django
+[`examples/api_frameworks`](../../examples/api_frameworks/README.md), tested with django-modern-rest 0.17, django-ninja 1.8, django-bolt 0.14.1 and adrf 0.1.14 (Django
 REST framework 3.18) on PostgreSQL, MySQL, MariaDB and Oracle.
 
 | | `await ....alist()` in your view | Its automatic features | A request of this page goes to a thread |
@@ -299,7 +299,7 @@ class NativePagination(LimitOffsetPagination):
     async def paginate_queryset(self, queryset, request, **params):
         return await super().paginate_queryset(aq(queryset).all(), request, **params)
 
-    # The next two are private methods of django-bolt 0.14.
+    # The next two are private methods of django-bolt 0.14.1.
     async def _get_queryset_count(self, queryset):
         return await queryset.acount()
 

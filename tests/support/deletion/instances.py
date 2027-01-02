@@ -4,7 +4,7 @@ one instance beside Django's, the parents of multi-table children, and the check
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 
 from django.contrib.contenttypes.fields import GenericRelation
@@ -223,7 +223,7 @@ def fields_read(model: Any, keep_parents: bool) -> set[str]:
 def book_without_a_content_type_row(alias: str) -> CollectRun:
     """Collect a book on a cold ContentType cache when its row is missing."""
     store = seeded_store()
-    store.rows[Comment._meta.get_field("content_type").remote_field.model] = []
+    store.rows[cast(Any, Comment._meta.get_field("content_type").remote_field).model] = []
     return our_instance_collect(_loaded(Book(pk=1, title="t", pages=1), alias), alias, store=store)
 
 

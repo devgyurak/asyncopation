@@ -54,17 +54,17 @@ def isolated_types() -> Iterator[None]:
 
 def cache_type(row: tuple[int, str, str] = AUTHOR_TYPE, alias: str = ALIAS) -> ContentType:
     ct = ContentType(id=row[0], app_label=row[1], model=row[2])
-    ContentType.objects._add_to_cache(alias, ct)
+    ContentType.objects._add_to_cache(alias, ct)  # ty: ignore[missing-attribute] - missing from django-types
     return ct
 
 
 def cached_types(alias: str = ALIAS) -> list[str]:
     """The ids and natural keys cached for ``alias``."""
-    return sorted(map(str, ContentType.objects._cache.get(alias, {})))
+    return sorted(map(str, ContentType.objects._cache.get(alias, {})))  # ty: ignore[missing-attribute] - missing from django-types
 
 
 def cached_type(pk: int = 7, alias: str = ALIAS) -> Any:
-    return ContentType.objects._cache[alias][pk]
+    return ContentType.objects._cache[alias][pk]  # ty: ignore[missing-attribute] - missing from django-types
 
 
 def comments(*author_ids: int | None, type_id: int | None = 7, alias: str = ALIAS) -> list[Comment]:

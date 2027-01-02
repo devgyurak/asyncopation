@@ -69,7 +69,7 @@ def test_aq_does_not_mutate_the_queryset_it_was_given():
     # when
     aq(original)
     # then
-    assert original._fetch_mode is FETCH_ONE
+    assert original._fetch_mode is FETCH_ONE  # ty: ignore[missing-attribute] - missing from django-types
 
 
 def test_aq_of_an_evaluated_queryset_wraps_it_without_cloning():
@@ -108,7 +108,7 @@ def test_aq_of_a_queryset_in_a_raising_mode_leaves_the_mode_and_cache_of_the_ori
     # when
     aq(original)
     # then
-    assert (original._fetch_mode, original._result_cache) == (mode, None)
+    assert (original._fetch_mode, original._result_cache) == (mode, None)  # ty: ignore[missing-attribute] - missing from django-types
 
 
 def test_aq_of_a_django_fetch_raise_queryset_wraps_a_fetch_raise_peers_clone():
@@ -135,7 +135,7 @@ def test_aq_of_a_duck_typed_source_leaves_the_shared_queryset_alone():
     # when
     aq(source)
     # then
-    assert source.shared._fetch_mode is FETCH_ONE
+    assert source.shared._fetch_mode is FETCH_ONE  # ty: ignore[missing-attribute] - missing from django-types
 
 
 def test_aq_of_a_duck_typed_source_keeps_the_sticky_filter_of_what_it_returned():
@@ -194,7 +194,7 @@ def test_aq_of_a_manager_whose_queryset_is_already_in_a_raising_mode_leaves_its_
     # when
     aq(manager)
     # then
-    assert manager.shared._fetch_mode is mode
+    assert manager.shared._fetch_mode is mode  # ty: ignore[missing-attribute] - missing from django-types
 
 
 @pytest.mark.parametrize("mode", RAISING_MODES)

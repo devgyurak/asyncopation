@@ -244,7 +244,8 @@ async def through_a_method_added_later() -> Any:
 
     queryset: Any = Extended(HardChild)
     await queryset.aretire()
-    Extended.alater = _added_later
+    # The test adds the method to this local class at runtime.
+    Extended.alater = _added_later  # ty: ignore[missing-attribute]
     return await queryset.alater()
 
 
@@ -484,7 +485,7 @@ class SoftModel(Named):
         return await aq(models.QuerySet(type(self)).filter(pk=self.pk)).aupdate(name="deleted")
 
     @async_override
-    async def asave(self, **kwargs: Any) -> None:  # ty: ignore[incompatible-method-override]
+    async def asave(self, **kwargs: Any) -> None:
         LOG.append(" ".join(["soft save", *sorted(kwargs)]))
         await asave_base(self, **kwargs)
 
@@ -574,7 +575,7 @@ class StandsForLegacyModel(LegacyModel):
         return await adelete_base(self, **kwargs)
 
     @async_override
-    async def asave(self, **kwargs: Any) -> None:  # ty: ignore[incompatible-method-override]
+    async def asave(self, **kwargs: Any) -> None:
         await asave_base(self, **kwargs)
 
     async def aretire(self) -> Any:
@@ -613,7 +614,7 @@ class HelpedModel(Named):
         return await adelete_base(self)
 
     @async_override
-    async def asave(self, **kwargs: Any) -> None:  # ty: ignore[incompatible-method-override]
+    async def asave(self, **kwargs: Any) -> None:
         await asave_base(self, **kwargs)
 
 

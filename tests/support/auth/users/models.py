@@ -2,14 +2,11 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
-from django.contrib.auth.base_user import AbstractBaseUser as DjangoUser
-from django.contrib.auth.base_user import BaseUserManager
+from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.db import models
 
 from asyncopation import async_override
 from asyncopation.writes import asave_base
-
-AbstractBaseUser: Any = DjangoUser  # django-types knows neither its `Meta` nor `asave()`
 
 
 class Base(AbstractBaseUser):

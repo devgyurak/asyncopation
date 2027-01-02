@@ -42,7 +42,7 @@ class InATransaction(NativePagination):
 @api.get("/more/django")
 @paginate(InATransaction)
 async def of_django() -> list[BookRow]:
-    return Book.objects.select_related("author").order_by("-id")
+    return Book.objects.select_related("author").order_by("-id")  # ty: ignore[invalid-explicit-return] - bolt serializes the QuerySet rows
 
 
 @api.get("/more/aq")

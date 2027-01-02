@@ -328,7 +328,7 @@ async def test_an_evaluated_queryset_is_declared_without_its_rows(compile_env):
 def test_a_queryset_with_an_iterable_of_the_project_is_refused():
     # given
     queryset = Book.objects.all()
-    queryset._iterable_class = type("Own", (), {})
+    queryset._iterable_class = type("Own", (), {})  # ty: ignore[invalid-assignment] - deliberately not a BaseIterable
     # when / then
     with pytest.raises(NotImplementedError):
         declare(queryset)

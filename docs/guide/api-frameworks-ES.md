@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=3027f6d36785 -->
+<!-- i18n: source=docs/guide/api-frameworks.md source-sha256=edcb1c6671ad -->
 # Frameworks de API
 
 Las vistas asíncronas de [django-modern-rest](https://django-modern-rest.readthedocs.io), [django-ninja](https://django-ninja.dev),
@@ -7,7 +7,7 @@ vista asíncrona. Lo que los frameworks hacen por su cuenta (paginación, vistas
 QuerySet de `aq()`; para eso, esta página tiene pequeños adaptadores que puedes copiar.
 
 Aquí se construye la misma API pequeña con cada uno: listar libros, leer uno y agregar uno con una clave de API. El código es el proyecto de
-[`examples/api_frameworks`](../../examples/api_frameworks/README.md), probado con django-modern-rest 0.17, django-ninja 1.8, django-bolt 0.14 y adrf 0.1.14 (Django
+[`examples/api_frameworks`](../../examples/api_frameworks/README.md), probado con django-modern-rest 0.17, django-ninja 1.8, django-bolt 0.14.1 y adrf 0.1.14 (Django
 REST framework 3.18) en PostgreSQL, MySQL, MariaDB y Oracle.
 
 | | `await ....alist()` en tu vista | Sus funciones automáticas | Una solicitud de esta página pasa a un hilo |
@@ -300,7 +300,7 @@ class NativePagination(LimitOffsetPagination):
     async def paginate_queryset(self, queryset, request, **params):
         return await super().paginate_queryset(aq(queryset).all(), request, **params)
 
-    # Los dos siguientes son métodos privados de django-bolt 0.14.
+    # Los dos siguientes son métodos privados de django-bolt 0.14.1.
     async def _get_queryset_count(self, queryset):
         return await queryset.acount()
 

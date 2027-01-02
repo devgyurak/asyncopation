@@ -76,7 +76,7 @@ def prefetch_core(
     auto_lookups: set[Any] = set()  # we add to this as we go through.
     followed_descriptors: set[Any] = set()  # recursion protection
 
-    all_lookups = prefetch.normalize_prefetch_lookups(reversed(related_lookups))
+    all_lookups = prefetch.normalize_prefetch_lookups(reversed(related_lookups))  # ty: ignore[invalid-argument-type] - the stubs want a Sequence, the function takes any iterable
     while all_lookups:
         lookup = all_lookups.pop()
         if lookup.prefetch_to in done_queries:
@@ -155,7 +155,8 @@ def prefetch_core(
                 ):
                     done_queries[prefetch_to] = obj_list
                     new_lookups = prefetch.normalize_prefetch_lookups(
-                        reversed(additional_lookups), prefetch_to
+                        reversed(additional_lookups),  # ty: ignore[invalid-argument-type] - the stubs want a Sequence, the function takes any iterable
+                        prefetch_to,
                     )
                     auto_lookups.update(new_lookups)
                     all_lookups.extend(new_lookups)

@@ -148,7 +148,7 @@ class SharedQuerysetManager(Manager):
         return self.shared
 
 
-CACHED_ROW = object()
+CACHED_ROW: Any = object()
 
 
 def prefilled_manager(mode: Any = None) -> SharedQuerysetManager:
@@ -157,7 +157,7 @@ def prefilled_manager(mode: Any = None) -> SharedQuerysetManager:
     default when `None`)."""
     manager = SharedQuerysetManager()
     if mode is not None:
-        manager.shared = manager.shared.fetch_mode(mode)
+        manager.shared = manager.shared.fetch_mode(mode)  # ty: ignore[missing-attribute] - missing from django-types
     manager.shared._result_cache = [CACHED_ROW]
     return manager
 
@@ -167,7 +167,7 @@ def raise_mode_manager(mode: Any = FETCH_RAISE_PEERS) -> SharedQuerysetManager:
     raising `mode` (what a custom manager returning a class-level QuerySet of an `aq()` user looks
     like)."""
     manager = SharedQuerysetManager()
-    manager.shared = manager.shared.fetch_mode(mode)
+    manager.shared = manager.shared.fetch_mode(mode)  # ty: ignore[missing-attribute] - missing from django-types
     return manager
 
 
@@ -187,7 +187,7 @@ def prefilled_duck_source() -> Any:
 
 def raise_mode_books(mode: Any = FETCH_RAISE_PEERS) -> QuerySet[Book]:
     """A Book QuerySet that already carries the raising `mode`."""
-    return Book.objects.all().fetch_mode(mode)
+    return Book.objects.all().fetch_mode(mode)  # ty: ignore[missing-attribute] - missing from django-types
 
 
 def foreign_mode_queryset() -> QuerySet[Book]:
@@ -256,15 +256,15 @@ class IdentityQuerySet(QuerySet):
 
 
 def identity_queryset() -> QuerySet[Book]:
-    return IdentityQuerySet(model=Book).fetch_mode(FETCH_RAISE_PEERS)
+    return IdentityQuerySet(model=Book).fetch_mode(FETCH_RAISE_PEERS)  # ty: ignore[missing-attribute] - missing from django-types
 
 
 def combination_operands() -> tuple[Any, Any, Any, Any]:
     """Two user-held FETCH_RAISE_PEERS QuerySets (one empty) and the wrappers `aq()` makes of them."""
     from asyncopation import aq
 
-    empty = Book.objects.none().order_by().fetch_mode(FETCH_RAISE_PEERS)
-    other = Book.objects.filter(published=True).order_by().fetch_mode(FETCH_RAISE_PEERS)
+    empty = Book.objects.none().order_by().fetch_mode(FETCH_RAISE_PEERS)  # ty: ignore[missing-attribute] - missing from django-types
+    other = Book.objects.filter(published=True).order_by().fetch_mode(FETCH_RAISE_PEERS)  # ty: ignore[missing-attribute] - missing from django-types
     return empty, other, aq(empty), aq(other)
 
 
@@ -425,7 +425,7 @@ def prefetched_operands() -> tuple[Any, Any, Any, Any]:
     from asyncopation import aq
 
     manager = prefilled_manager()
-    empty = Book.objects.none().fetch_mode(FETCH_RAISE_PEERS)
+    empty = Book.objects.none().fetch_mode(FETCH_RAISE_PEERS)  # ty: ignore[missing-attribute] - missing from django-types
     return manager, aq(manager), aq(empty), empty
 
 
@@ -490,7 +490,7 @@ def counting_queryset(mode: Any = FETCH_RAISE_PEERS) -> tuple[Any, list[int]]:
 
         def fetch_mode(self, mode: Any) -> Any:
             calls.append(1)
-            return super().fetch_mode(mode)
+            return super().fetch_mode(mode)  # ty: ignore[missing-attribute] - missing from django-types
 
     return CountingQuerySet(model=Book).fetch_mode(mode), calls
 

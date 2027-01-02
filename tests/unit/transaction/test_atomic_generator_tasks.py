@@ -87,13 +87,14 @@ async def test_a_shared_instance_keeps_the_pins_of_suspended_generators_only(exe
 
 
 @pytest.mark.parametrize("entered_by", ["itself", "inner"])
-@pytest.mark.parametrize("owner", ["alive", "gone"])
+@pytest.mark.parametrize("owner", ["alive", "ended", "gone"])
 async def test_a_generator_ended_by_another_task_never_leaves_that_task_s_block(
     execenv, owner, entered_by
 ):
     # when
     ended = await generator_ended_inside_a_block_of_its_shared_instance(execenv, owner, entered_by)
     # then: the exit is refused, and the task's own block goes on and commits
+    assert ended.ready is True
     assert type(ended.refused) is RuntimeError
     assert ended.sent == ["execute", "commit"]
     assert ended.own_borrows == 0

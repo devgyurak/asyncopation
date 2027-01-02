@@ -355,6 +355,8 @@ async def outer_block_after_a_foreign_inner_step(env: ExecEnv) -> SecondStep:
 
 @dataclass(frozen=True)
 class EndedInAnotherBlock:
+    ready: bool
+    """Whether the ``owner`` was in the state the scenario names before the other task began."""
     refused: BaseException | None
     """What running the generator to its end raised."""
     sent: list[str]
@@ -370,9 +372,9 @@ async def generator_ended_inside_a_block_of_its_shared_instance(
     env: ExecEnv, owner: str, entered_by: str
 ) -> EndedInAnotherBlock:
     """A generator, or an ``inner`` one it iterates to its end, entered a shared instance into the
-    ``AsyncExitStack`` of the first; a task inside its own block of
-    that instance runs it to its end while the ``owner`` of the first step is ``"alive"`` or ``"gone"``,
-    and then executes one statement."""
+    ``AsyncExitStack`` of the first; a task inside its own block of that instance runs it to its end and
+    then executes one statement. The ``owner`` task of the first step is ``"alive"``, has ``"ended"`` (done
+    but still referenced, which keeps its pin), or is ``"gone"`` (freed, and its pin returned)."""
     shared, stop, ready = async_atomic(), asyncio.Event(), asyncio.Event()
 
     async def inner(stack: AsyncExitStack[Any]) -> AsyncGenerator[int]:
@@ -405,16 +407,20 @@ async def generator_ended_inside_a_block_of_its_shared_instance(
             own_borrows = env.default.borrows - borrows
         return refused, kinds(env)[sent:], own_borrows
 
-    task = asyncio.create_task(first())
+    tasks = [asyncio.create_task(first())]
     await ready.wait()
-    await settle(in_flight_is(1 if owner == "alive" else 0))
+    if owner != "alive":
+        await tasks[0]
+    if owner == "gone":
+        tasks.clear()
+    is_ready = await settle(in_flight_is(0 if owner == "gone" else 1))
     refused, sent, own_borrows = await asyncio.create_task(second(), context=contextvars.Context())
     stop.set()
-    await raised_by(task)
-    del task
+    await asyncio.gather(*tasks)
+    tasks.clear()
     left = await _left_in_flight()
     return EndedInAnotherBlock(
-        refused, sent, own_borrows, len(executors._generator_pins), _held_by(shared), left
+        is_ready, refused, sent, own_borrows, len(executors._generator_pins), _held_by(shared), left
     )
 
 

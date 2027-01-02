@@ -5,6 +5,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- **`asyncopation.connection.pool_stats(alias="default")`** tells how many connections of a pool are in use and idle, and how many tasks wait for one, to choose `max_size` and to watch a pool in production. The numbers are those of the running event loop of one process ([observing](https://github.com/devgyurak/asyncopation/blob/develop/docs/guide/observing.md#pool-numbers), #194).
 - The guide shows pages with Django's `AsyncPaginator`, which takes the QuerySets of `aobjects` and `aq()`, and tests hold it on every database ([reading](https://github.com/devgyurak/asyncopation/blob/develop/docs/guide/reading.md#pages-djangos-asyncpaginator), #196).
 
 ## [0.2.1] - 2027-01-02

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/observing.md source-sha256=9e6b6c5590d1 -->
+<!-- i18n: source=docs/guide/observing.md source-sha256=f34aa834000d -->
 # 쿼리 관찰하기
 
 ## 옵저버
@@ -76,3 +76,59 @@ with asyncopation.intercept(no_writes):
   않는다.
 - 쿼리를 실행하는 인터셉터는 그 쿼리에도 호출된다. 재귀에 주의한다. 트랜잭션 밖에서는 첫 연결을 잡은 채 두 번째 연결을
   쓴다.
+
+## 풀의 숫자
+
+`asyncopation.connection.pool_stats(alias="default")`는 지금 풀이 얼마나 바쁜지 알려준다. 코루틴이 아니다. 카운터만 읽으며, 아무것도
+열지 않고 데이터베이스에 아무것도 보내지 않는다.
+
+**이 숫자는 프로세스 하나, 이벤트 루프 하나의 것이며** 배포 전체의 것이 아니다. 워커 프로세스마다 풀이 따로 있다. 숫자를
+모으는 곳에서 모든 워커의 값을 더한다.
+
+| 필드 | |
+|---|---|
+| `in_use` | 빌려준 연결과, 여는 중이거나 교체 중인 연결 |
+| `idle` | 풀이 바로 빌려줄 수 있는 연결 |
+| `waiting` | 연결을 요청했지만 아직 받지 못한 태스크 |
+
+[직접 만든 lifespan 핸들러](setup-KO.md#구성)가 있으면 태스크 하나가 이 값을 로그나 메트릭에 남길 수 있다.
+
+```python
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+
+import asyncopation
+from asyncopation.connection import pool_stats
+
+logger = logging.getLogger("myproject.pool")
+
+
+async def log_pool(every=10):
+    while True:
+        stats = pool_stats()
+        logger.info("in_use=%s idle=%s waiting=%s", stats.in_use, stats.idle, stats.waiting)
+        await asyncio.sleep(every)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    await asyncopation.setup()
+    task = asyncio.create_task(log_pool())
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncopation.close()
+```
+
+`in_use`가 `max_size`에 닿은 채 `waiting`이 계속 0보다 크면 쿼리가 연결을 기다리고 있다는 뜻이다. [`max_size` 정하기](setup-KO.md#커넥션-풀)를
+보라. 풀이 연결을 여는 동안처럼 `waiting`이 잠깐 올라가는 것은 정상이다.
+
+- 풀이 열려 있지 않은 동안과 `close()`가 풀을 닫기 시작한 뒤에는 셋 다 0이다.
+- 쿼리를 실행하는 이벤트 루프에서 부른다. 다른 이벤트 루프에는 다른 풀이 있으므로 거기서는 0이 보이고, 이벤트 루프가 없는 스레드에서는
+  `RuntimeError`가 난다. 메트릭 라이브러리가 자기 스레드에서 값을 모은다면, 위와 같은 태스크가 숫자를 저장해 두게 한다.
+- `DATABASES`에 없는 alias나 Asyncopation이 쓸 수 없는 데이터베이스의 alias는 `ImproperlyConfigured`를 낸다.
+- [`rolled_back()`](testing-KO.md) 안에서는 실제 풀이 보인다. 테스트가 연결 하나를 잡고 있고, 그 연결에서 자기 차례를 기다리는 테스트의 태스크는
+  `waiting`에 들어가지 않는다.
+- 필드는 이름으로 읽는다. 이후 버전에서 필드가 더 생길 수 있다.

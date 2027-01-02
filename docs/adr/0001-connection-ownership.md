@@ -485,7 +485,7 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    (`drivers/pool_options.py`). `OPTIONS["pool"]` is Django's own and does nothing here. Borrows get their turn in the order they asked, from an
    `asyncio.Semaphore(max_size)`; the connection that came back last is lent first; one that was idle longer than `max_idle` is replaced at a
    borrow. A borrow that finds none idle opens one itself, within its `timeout`. `CONN_HEALTH_CHECKS` pings at each borrow. `PoolStats.waiting`
-   counts the acquires in progress, as on MySQL, and `in_use` also the connections that are being opened or checked.
+   counts the acquires in progress, as on MySQL (ADR-0004 Decision 6), and `in_use` also the connections that are being opened or checked.
 9. **Sync code in the same request.** Sync receivers called directly from our coroutines raise
    `SynchronousOnlyOperation`. Code run in a thread (`Signal.asend` sync receivers, user
    `sync_to_async`) uses Django's own sync connection: it is not part of the `async_atomic`

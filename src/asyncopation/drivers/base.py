@@ -57,15 +57,19 @@ class ExecResult:
 
 @dataclass(frozen=True)
 class PoolStats:
-    """Read-only pool counters (ADR-0004 Decision 6): connections in use, idle and waiting.
+    """What ``asyncopation.connection.pool_stats()`` gives (ADR-0004 Decision 6). Read the fields by name: later
+    versions may add some at the end.
 
-    ``in_use`` is the pool's size minus its idle connections, so it also counts connections that
-    are still opening or being replaced (a discarded connection is replaced in the background and
-    counts as in use until the replacement is idle). Tests therefore wait for the pool to settle.
+    ``in_use``: the connections that are not idle. Lent ones, and ones that are still being opened or
+    replaced (a discarded connection is replaced in the background and counts until the replacement is
+    idle). Tests therefore wait for the pool to settle.
 
-    ``waiting`` differs per driver (ADR-0004 Decision 6): psycopg_pool counts requests queued for a
-    connection; the asyncmy and Oracle drivers count acquires in progress, which includes a task
-    that is itself opening a new connection.
+    ``idle``: the connections that the pool can lend at once.
+
+    ``waiting``: the tasks that asked for a connection and do not have it yet, also while one is being opened
+    for them. Only the last step before a connection is lent differs: while ``CONN_HEALTH_CHECKS`` checks it
+    (and, with ``kill_on_cancel``, while the id of a new one is read) the task counts on MySQL, MariaDB and
+    Oracle, and not on PostgreSQL.
     """
 
     in_use: int

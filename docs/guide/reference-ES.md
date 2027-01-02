@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=cbeb270c13aa -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=3a8dcf1b041c -->
 # Referencia de la API
 
 Todos los nombres públicos, con la página que explica cada uno. Todo lo demás, y cada módulo o atributo que empieza
@@ -66,6 +66,7 @@ manager) es de Django, y un QuerySet que devuelva se envuelve de nuevo.
 | `add_interceptor(fn)`, `remove_interceptor(fn)` | interceptores para todo el proceso |
 | `QueueObserver(maxsize=1000)` | entrega los eventos a un consumidor asíncrono |
 | `QueryEvent` | lo que recibe un observador |
+| `pool_stats(alias="default")` | conexiones en uso, libres y esperadas en el pool de este event loop, como un `PoolStats` ([observar](observing-ES.md#números-del-pool)) |
 
 `setup`, `close`, `configure`, `observe` e `intercept` también están aquí.
 

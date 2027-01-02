@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/setup.md source-sha256=06d3350e0a20 -->
+<!-- i18n: source=docs/guide/setup.md source-sha256=84fa2f37cef1 -->
 # Puesta en marcha
 
 ## Instalación
@@ -115,7 +115,7 @@ un pool, o una conexión por hilo sin él.
 **Elige `max_size`** a partir de las consultas que se ejecutan al mismo tiempo en un proceso: las solicitudes en curso
 multiplicadas por las consultas que cada una ejecuta con `gather()`. Una consulta que no encuentra una conexión libre espera `timeout`
 segundos y después lanza `OperationalError`. Un bucle de `aiterator()` y un bloque `async_atomic` conservan su
-conexión durante toda su duración.
+conexión durante toda su duración. [`pool_stats()`](observing-ES.md#números-del-pool) muestra cuántas conexiones están en uso y cuántas consultas esperan una.
 
 **`CONN_HEALTH_CHECKS`** comprueba una conexión cada vez que el pool la presta, en todas las bases de datos. Eso es un viaje de ida y vuelta más por cada consulta fuera de una
 transacción; Django comprueba una vez por solicitud.

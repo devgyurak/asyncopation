@@ -5,7 +5,7 @@ query outside transactions, pin one inside a transaction and reject use from oth
 process-global registry keyed by ``(alias, loop)`` owns drivers, pools and server info (ADR-0004);
 ``hooks`` holds the query observers and interceptors (ADR-0005): ``observe()`` / ``intercept()``
 scoped to a task tree, ``add_observer()`` / ``add_interceptor()`` (and their ``remove_*``)
-process-wide, and ``QueueObserver`` for async consumers.
+process-wide, and ``QueueObserver`` for async consumers. ``pool_stats()`` counts the connections of a pool.
 
 Importing this package imports no database driver: engines are wired lazily (``engines``).
 """
@@ -20,9 +20,11 @@ from asyncopation.connection.hooks import (
     remove_interceptor,
     remove_observer,
 )
-from asyncopation.connection.lifecycle import close, configure, setup
+from asyncopation.connection.lifecycle import close, configure, pool_stats, setup
+from asyncopation.drivers.base import PoolStats
 
 __all__ = [
+    "PoolStats",
     "QueryEvent",
     "QueueObserver",
     "add_interceptor",
@@ -31,6 +33,7 @@ __all__ = [
     "configure",
     "intercept",
     "observe",
+    "pool_stats",
     "remove_interceptor",
     "remove_observer",
     "setup",

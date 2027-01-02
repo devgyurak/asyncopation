@@ -77,3 +77,59 @@ for `execute` and `execute_many`. A [`raw()`](reading.md#raw-sql-raw) query runs
   driver call itself failed.
 - An interceptor that runs a query is called for that one too: guard against recursion. Outside a transaction it
   takes a second connection while it holds the first.
+
+## Pool numbers
+
+`asyncopation.connection.pool_stats(alias="default")` tells how busy a pool is at this moment. It is not a coroutine: it reads
+counters, opens nothing and sends nothing to the database.
+
+**The numbers are those of one process and one event loop**, not of your whole deployment: every worker process has a pool of its
+own. Add up the numbers of all workers where you collect them.
+
+| Field | |
+|---|---|
+| `in_use` | connections that are lent, or are being opened or replaced |
+| `idle` | connections that the pool can lend at once |
+| `waiting` | tasks that asked for a connection and do not have it yet |
+
+With your [own lifespan handler](setup.md#configure), a task can write them to a log or to your metrics:
+
+```python
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+
+import asyncopation
+from asyncopation.connection import pool_stats
+
+logger = logging.getLogger("myproject.pool")
+
+
+async def log_pool(every=10):
+    while True:
+        stats = pool_stats()
+        logger.info("in_use=%s idle=%s waiting=%s", stats.in_use, stats.idle, stats.waiting)
+        await asyncio.sleep(every)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    await asyncopation.setup()
+    task = asyncio.create_task(log_pool())
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncopation.close()
+```
+
+`waiting` that stays above 0 while `in_use` is at `max_size` means that queries wait for a connection: see how to
+[choose `max_size`](setup.md#connection-pools). A short `waiting` is normal, for example while the pool opens a connection.
+
+- All three are 0 while the pool is not open, and once `close()` closes it.
+- Call it in the event loop that runs the queries. Another event loop has another pool, so it sees zeros there, and a thread
+  without an event loop gets a `RuntimeError`. If your metrics library collects in a thread of its own, let a task like the one above store the numbers for it.
+- An alias that is not in `DATABASES`, or whose database Asyncopation cannot use, raises `ImproperlyConfigured`.
+- Inside [`rolled_back()`](testing.md) you see the real pool: the test holds one connection, and a task of the test that waits for its turn on
+  that connection does not count in `waiting`.
+- Read the fields by name. Later versions may add more.

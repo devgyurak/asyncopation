@@ -17,6 +17,7 @@
 - Amended: 2026-12-27 (#158, PR #168) - Decision 5 (`close()` keeps an entry that `rolled_back()` holds) and Decision 6 (the driver of an entry can be exchanged for a test); decided by [ADR-0025](0025-test-rollback.md), whose architect review covers it; approved by: maintainer (@devgyurak), 2026-12-27 (confirmed in the session that wrote PR #168); architect verdict: APPROVE WITH CHANGES (architect review of ADR-0025, 2026-12-27, required changes applied)
 - Amended: 2026-12-30 (#160, PR #174) - Decision 3 (the PostgreSQL and MySQL/MariaDB drivers run failed-startup pool cleanup in a task of its own, always awaited before `open()` returns, shielded from cancellation; the MySQL/MariaDB drain waits up to 5 s, then cancels and awaits its cancellation before closing what remains abruptly), Decision 5 (an open in progress that is cancelled while its failed-startup cleanup runs can make `close()` outlast its `timeout`, because that cleanup is shielded and awaited), Decision 7 (`lifespan.startup.failed` reports a password-function error only by class name, while direct `setup()` callers still receive the original error object); approved by: maintainer (@devgyurak), 2026-12-31, after the merge of PR #174, with [ADR-0027](0027-changing-database-passwords.md) (2026-12-29); architect verdict: APPROVE (architect review 2026-12-30, changes verified)
 - Amended: 2027-01-01 (#177) - Decision 3 (MySQL/MariaDB `open()` bounds the probe connection and each `min_size` connection with its own `OPTIONS["connect_timeout"]` deadline, using `asyncio.timeout` in the caller's task; no task is created, a caller's cancellation or enclosing timeout propagates unchanged, the time of an `ASYNCOPATION["password"]` function is excluded (ADR-0027 Decision 6), and failure or cancellation closes the pool and leaves the driver retryable); approved by: maintainer (@devgyurak), 2027-01-01 (PR #181 review); architect verdict: APPROVE WITH CHANGES (architect review 2027-01-01, required changes applied)
+- Amended: 2027-01-02 (#194, PR #PRNUM) - Decision 6 (`asyncopation.connection.pool_stats()` and `PoolStats` are public API; what the three numbers count, which corrects the 2026-11-25 and 2026-12-27 marks on `waiting`) and Validation; approved by: maintainer (@devgyurak), 2027-01-02 (the design, confirmed in the session that wrote PR #PRNUM); architect verdict: APPROVE WITH CHANGES (architect review 2027-01-02, required changes applied)
 
 ## Context
 The compile-only `DatabaseWrapper` must know the server version/features before the first
@@ -164,6 +165,18 @@ Prior art:
    the exchanged driver does not count after it. Outside tests two things change: when a `close()` is itself interrupted, the pools that it did not reach stay registered, open, where
    they were forgotten before; and a cancel that comes in the moment in which `open()` of a driver has succeeded closes that pool again: nobody had it, and it stayed open. A `setup()` that fails during a test leaves the pool that the test uses to `rolled_back()`, which closes it (Decision 3). A block that a test left open is over with the test (`PinnedExecutor.retire()`). The driver of `rolled_back()` is also the third place that may start tasks (async-correctness rule 6): each call runs in one of its own, which the
    borrower waits for, so a failed statement and its undo are never separated by a cancel.*
+   *Amended 2027-01-02 (#194, PR #PRNUM): the counters are public, as `asyncopation.connection.pool_stats(alias="default")`, which returns an
+   `asyncopation.connection.PoolStats` with `in_use`, `idle` and `waiting`. `registry.pool_stats()` with its `loop` argument stays internal.*
+   - *Synchronous: it reads counters, opens no pool and sends nothing. It is not exported at the root of the package, where the names are those of every project.*
+   - *The pool of the running event loop only, so one process and one loop. All are 0 while that pool is not open and once `close()` closes it, which it does after
+     its wait for the queries under way. Without a running loop it raises `RuntimeError`: zeros would look like an idle pool.*
+   - *An alias that is unknown, has an unsupported ENGINE or settings that could not be prepared raises the `ImproperlyConfigured` that a query on it raises. Zeros would hide a typing mistake.*
+   - *`waiting` is the number of tasks that asked for a connection and do not have it yet, on every driver. That corrects the marks of 2026-11-25 and 2026-12-27: `psycopg_pool` counts a
+     task for which a connection is being opened as well. One difference is left: while `CONN_HEALTH_CHECKS` checks the connection before it is lent, and with `kill_on_cancel` while the id of
+     a new one is read, the task counts on MySQL, MariaDB and Oracle, and not on PostgreSQL. The extra connection of `kill_on_cancel` (ADR-0003 Decision 7) is in none of the numbers.*
+   - *Under `rolled_back()` they are those of the real pool: one connection is in use, and the tasks that wait for their turn on it are not in `waiting`.*
+   - *No `size` or `max_size`: the one is `in_use + idle`, the other a setting. A field can be added later, at the end and with a default, so the documents ask to read the fields by name and not to
+     create or compare a `PoolStats`.*
 7. **ASGI lifespan wrapper:** `asyncopation.connection.asgi.LifespanApp(django_asgi_app)` handles
    the `lifespan` scope (setup on startup, close on shutdown) and delegates `http` to Django.
    *Amended 2026-11-25 (#5, PR #52): the public surface is `LifespanApp(app)` only. It consumes
@@ -246,3 +259,6 @@ race benign).
   (`tests/e2e/test_lifespan.py`) run on every backend, CI included; the harness counts the server's
   sessions through `pg_stat_activity` (an `application_name`) on PostgreSQL and, on MySQL / MariaDB,
   through the processlist sessions of a database user created for that server alone.
+- *Added 2027-01-02 (#194, PR #PRNUM):* unit: the public function for the default and a named alias, every refused alias, no running loop, a pool that is not open (and stays so), closing and closed,
+  another loop, and no driver imported. Integration on every backend, with the same numbers: one of two connections lent, a task that waits for the only connection, the first
+  connection while it is being opened (held up at its password function), and `rolled_back()` (`tests/integration/connection/test_pool_stats.py`).

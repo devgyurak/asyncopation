@@ -3,6 +3,7 @@ page and its paginator answer, and how many queries each side runs."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -12,7 +13,9 @@ from django.core.paginator import (
     InvalidPage,
     Paginator,
 )
+from django.http import JsonResponse
 from django.template import Context, Engine
+from django.test import RequestFactory
 
 from asyncopation import aq
 from harness.catalog.models import Book
@@ -148,7 +151,9 @@ async def _ours(case: Case, number: Any, read: str) -> Answers | tuple[str, str]
     except InvalidPage as exc:
         return _failed(exc)
     rows = [row async for row in page] if read == "loop" else await page.aget_object_list()
-    await page.aget_object_list()  # needed for len(); no query after the loop
+    assert (
+        await page.aget_object_list() == rows
+    )  # also fills the page for len(), without a query after the loop
     elided = paginator.aget_elided_page_range(page.number, on_each_side=1, on_ends=1)
     return Answers(
         snapshot_result(rows),
@@ -192,30 +197,41 @@ async def every_page(per_page: int) -> tuple[list[Any], list[Any]]:
     return await in_sync(django), [[book.title async for book in page] async for page in paginator]
 
 
-@dataclass(frozen=True)
-class Shown:
-    html: str
-    last: int
-    queries: Counts
+async def book_list(request: Any) -> JsonResponse:
+    """The view of the guide."""
+    paginator = AsyncPaginator(Book.aobjects.order_by("title", "pk"), per_page=25)
+    page = await paginator.aget_page(request.GET.get("page"))
+    books = await page.aget_object_list()
+    return JsonResponse(
+        {
+            "books": [book.title for book in books],
+            "page": page.number,
+            "pages": await paginator.anum_pages(),
+        }
+    )
 
 
-async def shown(given: str | None) -> tuple[str, Shown]:
-    """The view of the guide for ``?page=<given>``, with a template that loops over the page: (the titles that Django's
-    paginator has there, what ours shows)."""
+async def viewed(given: dict[str, str]) -> tuple[Any, Any, Counts]:
+    """``book_list`` for the query string ``given``: (what Django's paginator has there, the answer, queries)."""
 
-    def django() -> str:
-        page: Any = Paginator(Book.objects.order_by("title", "pk"), 25).get_page(given)
-        return "".join(f"[{book.title}]" for book in page)
+    def django() -> Any:
+        paginator = Paginator(Book.objects.order_by("title", "pk"), 25)
+        page: Any = paginator.get_page(given.get("page"))
+        titles = [book.title for book in page]
+        return {"books": titles, "page": page.number, "pages": paginator.num_pages}
 
-    async def view() -> tuple[str, int]:
-        paginator = AsyncPaginator(Book.aobjects.order_by("title", "pk"), per_page=25)
-        page = await paginator.aget_page(given)
-        await page.aget_object_list()
-        template = Engine().from_string("{% for book in page %}[{{ book.title }}]{% endfor %}")
-        return template.render(Context({"page": page})), await paginator.anum_pages()
+    response, queries = await counted_async(lambda: book_list(RequestFactory().get("/", given)))
+    return await in_sync(django), json.loads(response.content), queries
 
-    (html, last), queries = await counted_async(view)
-    return await in_sync(django), Shown(html, last, queries)
+
+async def in_a_template() -> tuple[str, str]:
+    """A page that was read, in a template: (the titles of its rows, what a loop over the page shows, followed by
+    ``page.has_next``)."""
+    page = await AsyncPaginator(Book.aobjects.order_by("pk"), per_page=3).aget_page(1)
+    books = await page.aget_object_list()
+    source = "{% for book in page %}[{{ book.title }}]{% endfor %}{{ page.has_next }}"
+    shown = Engine().from_string(source).render(Context({"page": page}))
+    return "".join(f"[{book.title}]" for book in books), shown
 
 
 async def queries_of_django_s_queryset() -> tuple[Counts, Counts]:

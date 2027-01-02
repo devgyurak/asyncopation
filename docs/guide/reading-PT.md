@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reading.md source-sha256=e8efd10ceffd -->
+<!-- i18n: source=docs/guide/reading.md source-sha256=448d352a71d3 -->
 # Leitura de dados
 
 `aq()` envolve qualquer QuerySet ou manager. Encadeie-o como de costume e use `await` na avaliação: o Django gera o SQL e um
@@ -101,11 +101,11 @@ async def book_list(request):
     )
 ```
 
-São duas consultas, a contagem e as linhas, mais as de `prefetch_related()`, se houver. Outra página do mesmo paginador não conta de novo. Todos os métodos do paginador e das suas páginas funcionam, e também `async for` sobre ambos.
+São duas consultas, a contagem e as linhas, mais as de `prefetch_related()`, se houver; sem nenhuma linha, só a contagem. Outra página do mesmo paginador não conta de novo. Todos os métodos do paginador e das suas páginas funcionam, e também `async for` sobre ambos.
 
 - Passe um QuerySet, não o manager: `AsyncPaginator(Book.aobjects, 25)` lança `TypeError` ao ler uma página, porque um manager não aceita slices.
   `Book.aobjects.order_by("pk")` é um QuerySet. Sem uma ordem, o Django avisa (`UnorderedObjectListWarning`), porque então linhas podem faltar ou aparecer duas vezes.
-- Um template não pode usar `await`, então leia na view o que ele precisa e passe para ele. Depois de `aget_object_list()`, um template pode percorrer a própria página, mas `page.has_next` e similares não existem ali e não mostram nada, sem erro.
+- Um template não pode usar `await`, então leia na view o que ele precisa e passe para ele. Depois de `aget_object_list()`, um template pode percorrer a própria página, mas `page.has_next` e similares não existem ali: com a configuração padrão do Django, não mostram nada, sem erro.
 - O `Paginator` do Django é síncrono e lança `SyncEvaluationError` com esses QuerySets. Com um QuerySet de `Book.objects`, o `AsyncPaginator` consulta em uma thread, na conexão do Django.
 - Os frameworks de API têm paginadores próprios: veja [frameworks de API](api-frameworks-PT.md).
 

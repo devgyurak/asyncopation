@@ -15,8 +15,9 @@ from tests.support.paginated import (
     CASES,
     compared,
     every_page,
+    in_a_template,
     queries_of_django_s_queryset,
-    shown,
+    viewed,
 )
 
 
@@ -45,14 +46,22 @@ async def test_orphans_are_on_the_last_page(async_env):
     assert outcome.our_length == 7
 
 
-@pytest.mark.parametrize("given", [None, "2", "x", "999"])
+@pytest.mark.parametrize("given", [{}, {"page": "2"}, {"page": "x"}, {"page": "999"}])
 async def test_the_view_of_the_guide_takes_two_queries(async_env, given):
     # when
-    django, ours = await shown(given)
+    django, ours, queries = await viewed(given)
     # then
-    assert ours.html == django
-    assert ours.last > 2
-    assert ours.queries == (("default", 2),)
+    assert ours == django
+    assert ours["books"]
+    assert queries == (("default", 2),)
+
+
+async def test_a_template_loops_over_a_page_that_was_read(async_env):
+    # when
+    titles, shown = await in_a_template()
+    # then: and `has_next`, which an async page does not have, shows nothing
+    assert titles
+    assert shown == titles
 
 
 async def test_a_queryset_of_django_is_read_on_django_s_connection(async_env):

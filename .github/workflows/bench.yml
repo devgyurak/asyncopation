@@ -20,7 +20,7 @@ jobs:
       - run: make bench-micro
       - run: make bench BENCH_ARGS="--duration ${{ inputs.duration || '10s' }} --vus 50"
       # No comparison with bench/baseline/: those numbers are from another machine.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bench-results
           path: bench/results/

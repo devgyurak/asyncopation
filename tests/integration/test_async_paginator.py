@@ -56,6 +56,14 @@ async def test_the_view_of_the_guide_takes_two_queries(async_env, given):
     assert queries == (("default", 2),)
 
 
+@pytest.mark.parametrize("language", ["-ES", "-KO", "-PT"])
+async def test_the_view_of_a_translation_is_the_same(async_env, language):
+    # when
+    django, ours, _ = await viewed({"page": "2"}, language)
+    # then
+    assert ours == django
+
+
 async def test_a_template_loops_over_a_page_that_was_read(async_env):
     # when
     titles, shown = await in_a_template()

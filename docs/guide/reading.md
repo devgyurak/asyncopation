@@ -100,7 +100,7 @@ async def book_list(request):
     )
 ```
 
-That takes two queries, the count and the rows, and those of `prefetch_related()` if there is one; without any rows only the count. Another page of the same paginator does not count again. All methods of the paginator and of its pages work, and so does `async for` over either.
+That takes two queries, the count and the rows, and those of `prefetch_related()` if there is one; without any rows only the count. A page that you read later from the same paginator does not count again. All methods of the paginator and of its pages work, and so does `async for` over either.
 
 - Give it a QuerySet, not the manager: `AsyncPaginator(Book.aobjects, 25)` raises `TypeError` when it reads a page, because a manager cannot be sliced.
   `Book.aobjects.order_by("pk")` is a QuerySet. Without an order Django warns (`UnorderedObjectListWarning`), since rows can then be missing or appear twice.

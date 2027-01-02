@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reading.md source-sha256=448d352a71d3 -->
+<!-- i18n: source=docs/guide/reading.md source-sha256=76e0f5988f30 -->
 # 데이터 읽기
 
 `aq()`는 모든 QuerySet과 매니저를 감싼다. 평소처럼 체이닝한 뒤 평가를 `await`한다. SQL은 Django가 만들고 네이티브 async
@@ -99,7 +99,7 @@ async def book_list(request):
     )
 ```
 
-쿼리는 전체 개수와 그 페이지의 행, 두 번이고 `prefetch_related()`가 있으면 그 쿼리가 더해진다. 행이 하나도 없으면 개수만 센다. 같은 paginator에서 다른 페이지를 읽을 때는 개수를 다시 세지 않는다. paginator와 페이지의 메서드는 모두 동작하고, 둘 다 `async for`로 돌 수 있다.
+쿼리는 전체 개수와 그 페이지의 행, 두 번이고 `prefetch_related()`가 있으면 그 쿼리가 더해진다. 행이 하나도 없으면 개수만 센다. 그 뒤에 같은 paginator에서 다른 페이지를 읽을 때는 개수를 다시 세지 않는다. paginator와 페이지의 메서드는 모두 동작하고, 둘 다 `async for`로 돌 수 있다.
 
 - 매니저가 아니라 QuerySet을 넘긴다. `AsyncPaginator(Book.aobjects, 25)`는 페이지를 읽을 때 `TypeError`를 낸다. 매니저는 슬라이싱할 수 없기 때문이다.
   `Book.aobjects.order_by("pk")`는 QuerySet이다. 정렬이 없으면 행이 빠지거나 두 번 나올 수 있어서 Django가 경고한다(`UnorderedObjectListWarning`).

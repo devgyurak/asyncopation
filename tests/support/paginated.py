@@ -4,8 +4,10 @@ page and its paginator answer, and how many queries each side runs."""
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from django.core.paginator import (
@@ -13,7 +15,6 @@ from django.core.paginator import (
     InvalidPage,
     Paginator,
 )
-from django.http import JsonResponse
 from django.template import Context, Engine
 from django.test import RequestFactory
 
@@ -151,9 +152,8 @@ async def _ours(case: Case, number: Any, read: str) -> Answers | tuple[str, str]
     except InvalidPage as exc:
         return _failed(exc)
     rows = [row async for row in page] if read == "loop" else await page.aget_object_list()
-    assert (
-        await page.aget_object_list() == rows
-    )  # also fills the page for len(), without a query after the loop
+    # Also fills the page for len(), without a query after the loop.
+    assert snapshot_result(await page.aget_object_list()) == snapshot_result(rows)
     elided = paginator.aget_elided_page_range(page.number, on_each_side=1, on_ends=1)
     return Answers(
         snapshot_result(rows),
@@ -197,22 +197,17 @@ async def every_page(per_page: int) -> tuple[list[Any], list[Any]]:
     return await in_sync(django), [[book.title async for book in page] async for page in paginator]
 
 
-async def book_list(request: Any) -> JsonResponse:
-    """The view of the guide."""
-    paginator = AsyncPaginator(Book.aobjects.order_by("title", "pk"), per_page=25)
-    page = await paginator.aget_page(request.GET.get("page"))
-    books = await page.aget_object_list()
-    return JsonResponse(
-        {
-            "books": [book.title for book in books],
-            "page": page.number,
-            "pages": await paginator.anum_pages(),
-        }
-    )
+def _view_of_the_guide(language: str) -> Any:
+    """``book_list`` as ``docs/guide/reading<language>.md`` has it."""
+    guide = Path(__file__).parents[2] / "docs" / "guide" / f"reading{language}.md"
+    (code,) = re.findall(r"```python\n([^`]*AsyncPaginator[^`]*)```", guide.read_text("utf-8"))
+    names: dict[str, Any] = {"Book": Book}
+    exec(code, names)
+    return names["book_list"]
 
 
-async def viewed(given: dict[str, str]) -> tuple[Any, Any, Counts]:
-    """``book_list`` for the query string ``given``: (what Django's paginator has there, the answer, queries)."""
+async def viewed(given: dict[str, str], language: str = "") -> tuple[Any, Any, Counts]:
+    """The view of the guide for the query string ``given``: (what Django's paginator has there, the answer, queries)."""
 
     def django() -> Any:
         paginator = Paginator(Book.objects.order_by("title", "pk"), 25)
@@ -220,7 +215,8 @@ async def viewed(given: dict[str, str]) -> tuple[Any, Any, Counts]:
         titles = [book.title for book in page]
         return {"books": titles, "page": page.number, "pages": paginator.num_pages}
 
-    response, queries = await counted_async(lambda: book_list(RequestFactory().get("/", given)))
+    view = _view_of_the_guide(language)
+    response, queries = await counted_async(lambda: view(RequestFactory().get("/", given)))
     return await in_sync(django), json.loads(response.content), queries
 
 

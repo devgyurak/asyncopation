@@ -207,7 +207,9 @@ as it is. To repeat it, or to publish a change of `website/` between two release
 `devgyurak.com`. To replace it: `gh secret set CLOUDFLARE_API_TOKEN`. GitHub made the environment `website` in the first
 run; it has no limits and no secrets of its own. So a workflow on any branch of this repository can use the token; a pull
 request from a fork cannot. To limit it further, allow only the branch `develop` and tags `v*` in the environment, add
-both secrets to it, and then delete the two of the repository. The workflow needs no change for that.
+both secrets to it, and then delete the two of the repository. The workflow needs no change for that. From then on
+replace the token with `gh secret set CLOUDFLARE_API_TOKEN --env website`: without `--env` it becomes a secret of the
+repository again, and the site keeps using the old one.
 
 **Packages.** Trivy checks `website/package-lock.json`. Update with `npm update` in `website/`; `overrides` in
 `package.json` holds fixed versions of packages that Astro and wrangler still ask for in a vulnerable one. Remove an entry

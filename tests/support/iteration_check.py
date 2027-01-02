@@ -96,9 +96,16 @@ class OnTheBase(BaseManager):
         return Rows(self.model, using=self._db)
 
     def __getattr__(self, name: str) -> Any:
-        if name.startswith("__") or name == "_queryset_class":
+        if name.startswith("__"):
             raise AttributeError(name)
         return getattr(self.get_queryset(), name)
+
+
+class FailingOnTheBase(OnTheBase):
+    """Every name that it does not have asks ``get_queryset()``, and so fails with its error."""
+
+    def get_queryset(self) -> Any:
+        raise LookupError("no tenant")
 
 
 class Factory(models.Manager):
@@ -129,6 +136,7 @@ _MANAGERS: dict[str, dict[str, Any]] = {
     },
     "get-queryset-fails": {"objects": Failing()},
     "get-queryset-fails-without-a-class": {"objects": FailingWithoutAClass()},
+    "get-queryset-fails-for-every-name": {"objects": FailingOnTheBase()},
     "a-function-makes-the-queryset": {"objects": Factory()},
     "get-queryset-of-something-else": {"objects": Wrong()},
     "second-manager": {"objects": models.Manager(), "rows": Rows.as_manager()},

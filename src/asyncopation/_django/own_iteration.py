@@ -38,7 +38,7 @@ def _queryset_class(manager: Any) -> type[QuerySet]:
     try:
         found = queryset_class_of(manager)
     except Exception:
-        found = getattr(manager, "_queryset_class", None)
+        found = getattr(type(manager), "_queryset_class", None)
     return found if isinstance(found, type) and issubclass(found, QuerySet) else QuerySet
 
 

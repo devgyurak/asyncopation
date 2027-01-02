@@ -42,6 +42,7 @@ def test_each_method_is_reported(name):
         ),
         ("get-queryset-fails", ["objects: Own_fetch_all overrides _fetch_all()"]),
         ("get-queryset-fails-without-a-class", []),
+        ("get-queryset-fails-for-every-name", []),
         ("a-function-makes-the-queryset", ["objects: Own_fetch_all overrides _fetch_all()"]),
         ("get-queryset-of-something-else", []),
         ("second-manager", ["rows: Own_fetch_all overrides _fetch_all()"]),

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/observing.md source-sha256=f34aa834000d -->
+<!-- i18n: source=docs/guide/observing.md source-sha256=55d5244df611 -->
 # Observar consultas
 
 ## Observadores
@@ -89,8 +89,8 @@ pool. Suma los números de todos los workers donde los recopiles.
 
 | Campo | |
 |---|---|
-| `in_use` | conexiones prestadas, o que se están abriendo o reemplazando |
-| `idle` | conexiones que el pool puede prestar de inmediato |
+| `in_use` | conexiones prestadas, o que se están abriendo, comprobando o reemplazando |
+| `idle` | conexiones abiertas que nadie tiene |
 | `waiting` | tareas que pidieron una conexión y todavía no la tienen |
 
 Con tu [propio handler de lifespan](setup-ES.md#configuración), una tarea puede escribirlos en un log o en tus métricas:
@@ -128,8 +128,11 @@ Un `waiting` que se mantiene por encima de 0 mientras `in_use` está en `max_siz
 [elegir `max_size`](setup-ES.md#pools-de-conexiones). Un `waiting` breve es normal, por ejemplo mientras el pool abre una conexión.
 
 - Los tres son 0 mientras el pool no está abierto, y en cuanto `close()` lo cierra.
-- Llámala en el event loop que ejecuta las consultas. Otro event loop tiene otro pool, así que allí ve ceros, y un hilo
+- Llámala en el event loop que ejecuta las consultas. Otro event loop tiene su propio pool y sus propios números, o ceros si no tiene ninguno, y un hilo
   sin event loop recibe un `RuntimeError`. Si tu biblioteca de métricas recopila en un hilo propio, deja que una tarea como la de arriba guarde los números para ella.
+- Con `CONN_HEALTH_CHECKS` en PostgreSQL, una tarea no está en `waiting` mientras se comprueba su conexión, ni en la pausa antes del siguiente
+  intento cuando las comprobaciones fallan. Por eso, tras un failover, el pool puede parecer libre durante unos segundos mientras hay consultas esperando.
+- En MySQL, MariaDB y Oracle, una conexión más antigua que `max_idle`, o que el servidor cerró, sigue en `idle` hasta que una consulta está a punto de recibirla.
 - Un alias que no está en `DATABASES`, o cuya base de datos Asyncopation no puede usar, lanza `ImproperlyConfigured`.
 - Dentro de [`rolled_back()`](testing-ES.md) ves el pool real: la prueba retiene una conexión, y una tarea de la prueba que espera su turno en
   esa conexión no cuenta en `waiting`.

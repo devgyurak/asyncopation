@@ -88,8 +88,8 @@ own. Add up the numbers of all workers where you collect them.
 
 | Field | |
 |---|---|
-| `in_use` | connections that are lent, or are being opened or replaced |
-| `idle` | connections that the pool can lend at once |
+| `in_use` | connections that are lent, or are being opened, checked or replaced |
+| `idle` | open connections that nobody has |
 | `waiting` | tasks that asked for a connection and do not have it yet |
 
 With your [own lifespan handler](setup.md#configure), a task can write them to a log or to your metrics:
@@ -127,8 +127,11 @@ async def lifespan(app):
 [choose `max_size`](setup.md#connection-pools). A short `waiting` is normal, for example while the pool opens a connection.
 
 - All three are 0 while the pool is not open, and once `close()` closes it.
-- Call it in the event loop that runs the queries. Another event loop has another pool, so it sees zeros there, and a thread
+- Call it in the event loop that runs the queries. Another event loop has a pool and numbers of its own, or zeros without one, and a thread
   without an event loop gets a `RuntimeError`. If your metrics library collects in a thread of its own, let a task like the one above store the numbers for it.
+- With `CONN_HEALTH_CHECKS` on PostgreSQL, a task is not in `waiting` while its connection is checked, nor in the pause before the next
+  try when checks fail. So after a failover the pool can look idle for some seconds while queries wait.
+- On MySQL, MariaDB and Oracle a connection that is older than `max_idle`, or that the server closed, stays in `idle` until a query is about to get it.
 - An alias that is not in `DATABASES`, or whose database Asyncopation cannot use, raises `ImproperlyConfigured`.
 - Inside [`rolled_back()`](testing.md) you see the real pool: the test holds one connection, and a task of the test that waits for its turn on
   that connection does not count in `waiting`.

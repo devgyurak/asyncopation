@@ -60,16 +60,17 @@ class PoolStats:
     """What ``asyncopation.connection.pool_stats()`` gives (ADR-0004 Decision 6). Read the fields by name: later
     versions may add some at the end.
 
-    ``in_use``: the connections that are not idle. Lent ones, and ones that are still being opened or
-    replaced (a discarded connection is replaced in the background and counts until the replacement is
-    idle). Tests therefore wait for the pool to settle.
+    ``in_use``: the connections that are not idle: lent, or being opened or checked. ``psycopg_pool`` replaces a
+    discarded connection in the background, and it counts until the replacement is idle; the other pools
+    forget it at once. Tests therefore wait for the pool to settle.
 
-    ``idle``: the connections that the pool can lend at once.
+    ``idle``: the open connections that nobody has. On MySQL, MariaDB and Oracle one that is older than
+    ``max_idle``, or that the server closed, counts until a task is about to get it.
 
     ``waiting``: the tasks that asked for a connection and do not have it yet, also while one is being opened
-    for them. Only the last step before a connection is lent differs: while ``CONN_HEALTH_CHECKS`` checks it
-    (and, with ``kill_on_cancel``, while the id of a new one is read) the task counts on MySQL, MariaDB and
-    Oracle, and not on PostgreSQL.
+    for them. With ``CONN_HEALTH_CHECKS`` PostgreSQL differs: a task does not count while its connection is
+    checked, nor in the pause before the next try when checks fail. With ``kill_on_cancel`` a task also counts
+    while the id of a new connection is read (MySQL and MariaDB).
     """
 
     in_use: int

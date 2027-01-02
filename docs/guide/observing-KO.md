@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/observing.md source-sha256=f34aa834000d -->
+<!-- i18n: source=docs/guide/observing.md source-sha256=55d5244df611 -->
 # 쿼리 관찰하기
 
 ## 옵저버
@@ -87,8 +87,8 @@ with asyncopation.intercept(no_writes):
 
 | 필드 | |
 |---|---|
-| `in_use` | 빌려준 연결과, 여는 중이거나 교체 중인 연결 |
-| `idle` | 풀이 바로 빌려줄 수 있는 연결 |
+| `in_use` | 빌려준 연결과, 여는 중이거나 확인 중이거나 교체 중인 연결 |
+| `idle` | 열려 있고 아무도 쓰지 않는 연결 |
 | `waiting` | 연결을 요청했지만 아직 받지 못한 태스크 |
 
 [직접 만든 lifespan 핸들러](setup-KO.md#구성)가 있으면 태스크 하나가 이 값을 로그나 메트릭에 남길 수 있다.
@@ -125,9 +125,12 @@ async def lifespan(app):
 `in_use`가 `max_size`에 닿은 채 `waiting`이 계속 0보다 크면 쿼리가 연결을 기다리고 있다는 뜻이다. [`max_size` 정하기](setup-KO.md#커넥션-풀)를
 보라. 풀이 연결을 여는 동안처럼 `waiting`이 잠깐 올라가는 것은 정상이다.
 
-- 풀이 열려 있지 않은 동안과 `close()`가 풀을 닫기 시작한 뒤에는 셋 다 0이다.
-- 쿼리를 실행하는 이벤트 루프에서 부른다. 다른 이벤트 루프에는 다른 풀이 있으므로 거기서는 0이 보이고, 이벤트 루프가 없는 스레드에서는
+- 풀이 열려 있지 않은 동안과 `close()`가 풀을 닫은 뒤에는 셋 다 0이다.
+- 쿼리를 실행하는 이벤트 루프에서 부른다. 다른 이벤트 루프에서는 그 루프의 풀과 숫자가 보이고(풀이 없으면 0), 이벤트 루프가 없는 스레드에서는
   `RuntimeError`가 난다. 메트릭 라이브러리가 자기 스레드에서 값을 모은다면, 위와 같은 태스크가 숫자를 저장해 두게 한다.
+- PostgreSQL에서 `CONN_HEALTH_CHECKS`를 켜면, 연결을 확인하는 동안과 확인에 실패해 다음 시도를 기다리는 동안 그 태스크는 `waiting`에
+  들어가지 않는다. 그래서 장애 조치(failover) 직후에는 쿼리가 기다리는데도 풀이 몇 초 동안 한가해 보일 수 있다.
+- MySQL, MariaDB, Oracle에서는 `max_idle`보다 오래됐거나 서버가 끊은 연결이, 쿼리가 그것을 받으려 할 때까지 `idle`에 남아 있다.
 - `DATABASES`에 없는 alias나 Asyncopation이 쓸 수 없는 데이터베이스의 alias는 `ImproperlyConfigured`를 낸다.
 - [`rolled_back()`](testing-KO.md) 안에서는 실제 풀이 보인다. 테스트가 연결 하나를 잡고 있고, 그 연결에서 자기 차례를 기다리는 테스트의 태스크는
   `waiting`에 들어가지 않는다.

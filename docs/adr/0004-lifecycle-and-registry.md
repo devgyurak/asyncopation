@@ -172,8 +172,11 @@ Prior art:
      its wait for the queries under way. Without a running loop it raises `RuntimeError`: zeros would look like an idle pool.*
    - *An alias that is unknown, has an unsupported ENGINE or settings that could not be prepared raises the `ImproperlyConfigured` that a query on it raises. Zeros would hide a typing mistake.*
    - *`waiting` is the number of tasks that asked for a connection and do not have it yet, on every driver. That corrects the marks of 2026-11-25 and 2026-12-27: `psycopg_pool` counts a
-     task for which a connection is being opened as well. One difference is left: while `CONN_HEALTH_CHECKS` checks the connection before it is lent, and with `kill_on_cancel` while the id of
-     a new one is read, the task counts on MySQL, MariaDB and Oracle, and not on PostgreSQL. The extra connection of `kill_on_cancel` (ADR-0003 Decision 7) is in none of the numbers.*
+     task for which a connection is being opened as well. PostgreSQL differs with `CONN_HEALTH_CHECKS` only: a task does not count
+     while `psycopg_pool` checks its connection, nor in the pause before the next try when checks fail (about 1 s, then longer), so after a failover the numbers can show an idle pool
+     while queries wait. On MySQL, MariaDB and Oracle it counts; with `kill_on_cancel` (MySQL and MariaDB) also while the id of a new connection is read. The extra connection of `kill_on_cancel` (ADR-0003 Decision 7) is in none of the numbers.*
+   - *`idle` is the open connections that nobody has. The pools of MySQL, MariaDB and Oracle have no task in the background: one that is older than `max_idle`, or dead, counts
+     until a borrow finds it. They also forget a discarded connection at once, while `psycopg_pool` replaces it and counts it in `in_use` until then.*
    - *Under `rolled_back()` they are those of the real pool: one connection is in use, and the tasks that wait for their turn on it are not in `waiting`.*
    - *No `size` or `max_size`: the one is `in_use + idle`, the other a setting. A field can be added later, at the end and with a default, so the documents ask to read the fields by name and not to
      create or compare a `PoolStats`.*

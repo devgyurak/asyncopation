@@ -38,8 +38,9 @@ async def test_a_connection_that_is_being_opened_is_in_use_and_waited_for(spy_en
 
 async def test_rolled_back_holds_one_connection_of_the_pool(spy_env):
     # when
-    seen = await in_rolled_back()
+    seen, waited = await in_rolled_back()
     # then
+    assert waited
     assert seen.before == PoolStats(in_use=0, idle=2, waiting=0)
     assert seen.during == PoolStats(in_use=1, idle=1, waiting=0)
     assert seen.after == PoolStats(in_use=0, idle=2, waiting=0)

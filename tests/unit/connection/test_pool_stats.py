@@ -7,7 +7,12 @@ from asyncopation import connection
 from asyncopation.connection import PoolStats, close, configure, pool_stats, registry
 from asyncopation.drivers import base
 from tests.support.lifecycle.loops import run_in_thread_loop
-from tests.support.pool_stats import modules_after_importing_it, read_in_a_task, stats_while_closing
+from tests.support.pool_stats import (
+    modules_after_importing_it,
+    read_in_a_task,
+    stats_of_two_loops,
+    stats_while_closing,
+)
 
 
 @pytest.mark.parametrize("arguments", [(), ("default",)])
@@ -16,6 +21,22 @@ async def test_it_gives_the_counters_of_the_open_pool(opened, arguments):
     stats = pool_stats(*arguments)
     # then
     assert stats == opened.script.stats
+
+
+async def test_a_named_alias_is_the_one_that_is_read(opened):
+    # when
+    opened_one, other = pool_stats("default"), pool_stats("other")
+    # then
+    assert opened_one == opened.script.stats
+    assert other == PoolStats(in_use=0, idle=0, waiting=0)
+
+
+async def test_another_event_loop_with_a_pool_of_its_own_sees_that_one(configured):
+    # when
+    here, there = await stats_of_two_loops("default")
+    # then
+    assert here == PoolStats(in_use=0, idle=0, waiting=0)
+    assert there == configured.script.stats
 
 
 async def test_a_task_of_the_loop_reads_the_same_pool(opened):

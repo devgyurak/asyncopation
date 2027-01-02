@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import subprocess
 import sys
 from collections.abc import AsyncGenerator, Generator
@@ -12,6 +13,7 @@ from typing import Any
 
 from harness.settings import VENDOR
 from tests.support.aio import wait_until
+from tests.support.lifecycle.loops import run_in_thread_loop
 
 
 async def read_in_a_task() -> Any:
@@ -21,6 +23,20 @@ async def read_in_a_task() -> Any:
         return pool_stats()
 
     return await asyncio.create_task(read())
+
+
+async def stats_of_two_loops(alias: str) -> tuple[Any, Any]:
+    """The counters here, and in another event loop that opened a pool of its own."""
+    from asyncopation.connection import close, pool_stats, setup
+
+    async def open_and_read() -> Any:
+        await setup([alias])
+        try:
+            return pool_stats(alias)
+        finally:
+            await close()
+
+    return pool_stats(alias), await run_in_thread_loop(open_and_read())
 
 
 async def stats_while_closing(env: Any) -> Any:
@@ -169,22 +185,21 @@ async def the_first_connection_is_being_opened() -> Seen:
         return Seen(before, during, await _settled(in_use=0, waiting=0))
 
 
-async def in_rolled_back() -> Seen:
-    """The test holds one connection. A second task of the test waits for its turn, not for a connection."""
+async def in_rolled_back() -> tuple[Seen, bool]:
+    """The test holds one connection. A second task of the test waits for its turn on it, not for a connection of
+    the pool; and whether it did wait."""
+    from asyncopation import async_atomic
     from asyncopation.connection import pool_stats, setup
-    from asyncopation.connection.executor import current_executor
     from asyncopation.testing import rolled_back
-    from tests.support.bare_select import SELECT_1
 
     with pool_of(2, 2):
         await setup()
         before = await _settled(in_use=0, idle=2)
         async with rolled_back():
-            async with current_executor("default").stream(SELECT_1, None, 2) as chunks:
-                task = asyncio.create_task(current_executor("default").fetch_all(SELECT_1, None))
+            async with async_atomic():
+                task = asyncio.create_task(_query(), context=contextvars.Context())
                 await asyncio.sleep(0.05)
+                waited = not task.done()
                 during = pool_stats()
-                async for _ in chunks:
-                    pass
             await task
-        return Seen(before, during, await _settled(in_use=0, idle=2))
+        return Seen(before, during, await _settled(in_use=0, idle=2)), waited

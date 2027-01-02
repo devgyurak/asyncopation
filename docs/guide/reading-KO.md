@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reading.md source-sha256=b9a3607411b7 -->
+<!-- i18n: source=docs/guide/reading.md source-sha256=3cb4f6789f24 -->
 # 데이터 읽기
 
 `aq()`는 모든 QuerySet과 매니저를 감싼다. 평소처럼 체이닝한 뒤 평가를 `await`한다. SQL은 Django가 만들고 네이티브 async
@@ -176,7 +176,7 @@ class BookQuerySet(models.QuerySet):
 ## 읽는 동안 행을 바꾸는 클래스
 
 어떤 QuerySet 클래스는 Django가 읽은 행을 바꾸려고 `_fetch_all()`, `_prefetch_related_objects()`, `__iter__()`, `aiterator()`, `__aiter__()`를 오버라이드한다.
-Asyncopation은 행을 읽을 때 이 메서드들을 호출하지 않고 오류도 내지 않는다. 아무것도 바꾸지 않거나 특정한 경우에만 바꾸는 것도 있기 때문이다. 그래서 결과가 Django와 다를 수 있다.
+Asyncopation은 쿼리로 읽은 행에 대해 이 메서드들을 호출하지 않고 오류도 내지 않는다. 아무것도 바꾸지 않거나 특정한 경우에만 바꾸는 것도 있기 때문이다. 그래서 결과가 Django와 다를 수 있다.
 `manage.py check`가 모델, 클래스, 메서드의 이름과 함께 경고한다(`asyncopation.W004`). 매니저 클래스가 직접 정의한 `aiterator()`도 경고한다.
 
 - 그 메서드가 무엇을 하는지 본다. SQL로 할 수 있는 일은 그대로 적용되는 `get_queryset()`이나 `annotate()`로 옮긴다. 아니면 `alist()` 뒤에 하거나, Django의 QuerySet으로 읽는다.
@@ -186,7 +186,9 @@ Asyncopation은 행을 읽을 때 이 메서드들을 호출하지 않고 오류
 SILENCED_SYSTEM_CHECKS = ["asyncopation.W004"]
 ```
 
-- `aobjects`가 있는 모델과 `AsyncModel`의 매니저를 검사한다. 다른 모델에 `aq()`만 쓰는 코드, 읽을 때 디스크립터가 만드는 매니저(django-simple-history의 `history`),
+- `aobjects`가 있는 모델과 `AsyncModel`의 매니저를 검사하며, 매니저가 오버라이드한 `get_queryset()`을 호출한다. 그 안에서 쿼리를 실행한다면 이때도 실행된다.
+  거기서 난 오류는 그냥 넘어간다. 나중에, 예를 들어 요청 중에 다른 클래스를 돌려주는 경우 그 클래스는 검사하지 못한다.
+- 다른 모델에 `aq()`만 쓰는 코드, prefetch가 읽는 `aobjects` 없는 관련 모델, 읽을 때 디스크립터가 만드는 매니저(django-simple-history의 `history`),
   QuerySet 인스턴스에 직접 붙인 메서드, Django의 `QuerySet` 자체를 패치하는 패키지는 찾지 못한다.
 
 ## 직접 쓴 SQL: `raw()`

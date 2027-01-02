@@ -3,7 +3,6 @@
 import pytest
 from django.core import checks
 
-from asyncopation._django.own_iteration import ITERATION
 from asyncopation.apps import check_skipped_iteration
 from tests.support.iteration_check import (
     MODELS,
@@ -13,7 +12,9 @@ from tests.support.iteration_check import (
 )
 
 
-@pytest.mark.parametrize("name", ITERATION)
+@pytest.mark.parametrize(
+    "name", ["_fetch_all", "_prefetch_related_objects", "__iter__", "aiterator", "__aiter__"]
+)
 def test_each_method_is_reported(name):
     # when
     found = reported(f"own-{name}")
@@ -35,11 +36,18 @@ def test_each_method_is_reported(name):
         ("from-queryset", ["objects: Own_fetch_all overrides _fetch_all()"]),
         ("get-queryset", ["objects: Own_fetch_all overrides _fetch_all()"]),
         ("get-queryset-fails", ["objects: Own_fetch_all overrides _fetch_all()"]),
+        ("get-queryset-fails-without-a-class", []),
+        ("a-function-makes-the-queryset", ["objects: Own_fetch_all overrides _fetch_all()"]),
         ("get-queryset-of-something-else", []),
         ("second-manager", ["rows: Own_fetch_all overrides _fetch_all()"]),
         ("two-managers-of-a-class", ["objects: Own_fetch_all overrides _fetch_all()"]),
+        (
+            "two-classes-with-the-same-method",
+            ["objects: Own_fetch_all overrides _fetch_all()", "rows: Other overrides _fetch_all()"],
+        ),
         ("manager-s-aiterator", ["objects: OwnAiterator overrides aiterator()"]),
         ("without-aobjects", []),
+        ("aobjects-taken-away", []),
         ("async-model", ["objects: Own_fetch_all overrides _fetch_all()"]),
         ("proxy", ["rows: Own_fetch_all overrides _fetch_all()"]),
     ],

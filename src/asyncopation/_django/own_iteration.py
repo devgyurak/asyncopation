@@ -1,5 +1,5 @@
-"""The methods a project overrides to change the rows of a QuerySet class, which Django calls when it reads rows and
-Asyncopation does not (ADR-0023 Decision 11). Nothing is refused for them: ``manage.py check`` names them
+"""The methods a project overrides to change the rows of a QuerySet class, which Asyncopation does not call for the
+rows of a query (ADR-0023 Decision 11). Nothing is refused for them: ``manage.py check`` names them
 (``asyncopation.W004``). No awaits and no I/O of ours.
 """
 
@@ -32,16 +32,14 @@ def skipped_iteration(model: Any) -> Iterator[tuple[Any, type, str]]:
                 yield manager, *found
 
 
-def _queryset_class(manager: Any) -> type:
+def _queryset_class(manager: Any) -> type[QuerySet]:
     """A ``get_queryset()`` of the project may need what a check has not: a table, a tenant. The class that
     ``from_queryset()`` was given is then all there is to see."""
     try:
         found = queryset_class_of(manager)
     except Exception:
-        found = None
-    if isinstance(found, type) and issubclass(found, QuerySet):
-        return found
-    return getattr(manager, "_queryset_class", None) or QuerySet
+        found = getattr(manager, "_queryset_class", None)
+    return found if isinstance(found, type) and issubclass(found, QuerySet) else QuerySet
 
 
 def _of_the_queryset_class(queryset_class: type) -> Iterator[tuple[type, str]]:

@@ -71,15 +71,15 @@ def check_skipped_iteration(
     app_configs: Sequence[AppConfig] | None, **kwargs: Any
 ) -> list[checks.CheckMessage]:
     """``asyncopation.W004``: a model with ``aobjects``, or an ``AsyncModel``, with a manager whose class or QuerySet
-    class overrides a method that Django calls to read rows and Asyncopation does not (ADR-0023 Decision 11).
+    class overrides a method that Asyncopation does not call for the rows of a query (ADR-0023 Decision 11).
     Nothing is refused for it: some of them change no row, or only in some cases."""
     from asyncopation._django.overrides import is_async_model
     from asyncopation._django.own_iteration import skipped_iteration
 
     return [
         checks.Warning(
-            f"{model.__name__}.{manager.name}: {owner.__qualname__} overrides {name}(), which Django calls when it"
-            " reads rows and asyncopation does not, so aq() and aobjects can give other rows than Django",
+            f"{model.__name__}.{manager.name}: {owner.__qualname__} overrides {name}(), which asyncopation does"
+            " not call for the rows of a query, so aq() and aobjects can give other rows than Django",
             hint=(
                 "Look at what the override does. If it changes no row that you read with asyncopation, silence"
                 " this warning with SILENCED_SYSTEM_CHECKS = ['asyncopation.W004']."
@@ -126,4 +126,7 @@ def _models(app_configs: Sequence[AppConfig] | None) -> Iterator[Any]:
 def _has_aobjects(model: Any) -> bool:
     from asyncopation.query import AsyncObjects
 
-    return any(isinstance(v, AsyncObjects) for c in model.__mro__ for v in vars(c).values())
+    attributes: dict[str, Any] = {}
+    for klass in reversed(model.__mro__):
+        attributes.update(vars(klass))  # `aobjects = None` takes an inherited one away
+    return any(isinstance(value, AsyncObjects) for value in attributes.values())

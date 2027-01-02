@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=cbeb270c13aa -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=6e52097b8674 -->
 # API 참조
 
 공개 이름 전부와 그것을 설명하는 쪽이다. 그 밖의 것과 밑줄로 시작하는 모듈, 속성은 내부용이며 예고 없이 바뀔 수 있다.
@@ -8,7 +8,7 @@
 | 이름 | 하는 일 |
 |---|---|
 | `aq(queryset_or_manager)` | QuerySet, 매니저, related manager를 감싼 [`AsyncQuerySet`](reading-KO.md) |
-| `AsyncObjects()` | 모델의 [`aobjects = AsyncObjects()`](reading-KO.md#aobjects-매니저-수준). 고칠 수 없는 모델은 `AsyncObjects.attach(Model)`. 직접 만드는 async 매니저 메서드는 서브클래스에 둔다 |
+| `AsyncObjects()` | 모델의 [`aobjects = AsyncObjects()`](reading-KO.md#aobjects-매니저-수준). 고칠 수 없는 모델은 `AsyncObjects.attach(Model)`. 직접 만드는 async 매니저 메서드는 서브클래스에 둔다. `manage.py check`가 [읽는 동안 행을 바꾸는 클래스](reading-KO.md#읽는-동안-행을-바꾸는-클래스)를 경고한다(`asyncopation.W004`) |
 | `AsyncQuerySet` | `aq()`가 돌려주는 타입. 직접 만들지 않는다 |
 | `declare(queryset)` | [한 번 컴파일해](reading-KO.md#자주-실행하는-쿼리-declare) 다른 값으로 평가하는 쿼리 |
 | `Param(name)` | 그 안에서 값이 들어갈 자리 |

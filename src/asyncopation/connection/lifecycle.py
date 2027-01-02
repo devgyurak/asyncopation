@@ -21,7 +21,7 @@ from asyncopation._django.connections import configured_databases
 from asyncopation.connection import engines, registry
 from asyncopation.connection.password_logs import install_for
 from asyncopation.connection.registry import AliasConfig
-from asyncopation.drivers.base import AsyncDriver
+from asyncopation.drivers.base import AsyncDriver, PoolStats
 from asyncopation.drivers.errors import clear_library_frames
 
 logger = logging.getLogger("asyncopation.connection")
@@ -36,6 +36,7 @@ __all__ = [
     "configure_if_changed",
     "ensure_driver",
     "is_configured_alias",
+    "pool_stats",
     "require_alias",
     "setup",
 ]
@@ -213,6 +214,27 @@ def require_alias(alias: str) -> None:
     """Raise the ``ImproperlyConfigured`` that ``ensure_driver(alias)`` would raise for an unknown
     or unusable alias, without opening anything (``on_commit``, ADR-0011 Decision 10)."""
     _config(alias)
+
+
+def pool_stats(alias: str = "default") -> PoolStats:
+    """The connections of ``alias`` that are in use, idle and waited for, in the pool of the running event loop.
+
+    Counters only: it opens no pool and sends nothing. All are 0 while the pool is not open and once ``close()``
+    closes it. Another process, and another event loop of this one, has a pool and numbers of its own, or
+    zeros without a pool.
+
+    Raises ``ImproperlyConfigured`` for an alias that Asyncopation cannot use, as a query does, and ``RuntimeError``
+    without a running event loop (ADR-0004 Decision 6).
+    """
+    require_alias(alias)
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        raise RuntimeError(
+            "pool_stats() reads the pool of the running event loop, and no loop runs here: call it from a task of"
+            " the loop that runs the queries"
+        ) from None
+    return registry.pool_stats(alias, loop)
 
 
 def compile_wrapper(alias: str) -> Any:

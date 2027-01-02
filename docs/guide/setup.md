@@ -114,7 +114,7 @@ a pool, or a connection per thread without one.
 **Choose `max_size`** from the queries that run at the same time in one process: requests in progress,
 times the queries each runs with `gather()`. A query that finds no free connection waits for `timeout`
 seconds, then raises `OperationalError`. An `aiterator()` loop and an `async_atomic` block keep their
-connection for their whole duration.
+connection for their whole duration. [`pool_stats()`](observing.md#pool-numbers) shows how many connections are in use and how many queries wait for one.
 
 **`CONN_HEALTH_CHECKS`** checks a connection each time the pool lends it, on every database. That is one more round trip for every query outside a
 transaction; Django checks once per request.

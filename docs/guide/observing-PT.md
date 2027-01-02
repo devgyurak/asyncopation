@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/observing.md source-sha256=9e6b6c5590d1 -->
+<!-- i18n: source=docs/guide/observing.md source-sha256=0dc889658c5b -->
 # Observação de consultas
 
 ## Observadores
@@ -78,3 +78,62 @@ para `execute` e `execute_many`. Uma consulta de [`raw()`](reading-PT.md#sql-pur
   própria chamada ao driver tenha falhado.
 - Um interceptador que executa uma consulta também é chamado para ela: proteja-se contra a recursão. Fora de uma transação, ele
   pega uma segunda conexão enquanto retém a primeira.
+
+## Números do pool
+
+`asyncopation.connection.pool_stats(alias="default")` diz quão ocupado um pool está neste momento. Não é uma corrotina: lê
+contadores, não abre nada e não envia nada ao banco de dados.
+
+**Os números são os de um processo e um event loop**, não os de toda a sua implantação: cada processo worker tem o seu próprio
+pool. Some os números de todos os workers onde você os coleta.
+
+| Campo | |
+|---|---|
+| `in_use` | conexões emprestadas, ou que estão sendo abertas, verificadas ou substituídas |
+| `idle` | conexões abertas que ninguém tem |
+| `waiting` | tarefas que pediram uma conexão e ainda não a têm |
+
+Com o seu [próprio handler de lifespan](setup-PT.md#configuração), uma tarefa pode gravá-los em um log ou nas suas métricas:
+
+```python
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+
+import asyncopation
+from asyncopation.connection import pool_stats
+
+logger = logging.getLogger("myproject.pool")
+
+
+async def log_pool(every=10):
+    while True:
+        stats = pool_stats()
+        logger.info("in_use=%s idle=%s waiting=%s", stats.in_use, stats.idle, stats.waiting)
+        await asyncio.sleep(every)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    await asyncopation.setup()
+    task = asyncio.create_task(log_pool())
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncopation.close()
+```
+
+Um `waiting` que permanece acima de 0 enquanto `in_use` está em `max_size` significa que há consultas esperando por uma conexão: veja como
+[escolher `max_size`](setup-PT.md#pools-de-conexões). Um `waiting` breve é normal, por exemplo enquanto o pool abre uma conexão.
+
+- Os três são 0 enquanto o pool não está aberto, e assim que `close()` o fecha.
+- Chame-a no event loop que executa as consultas. Outro event loop tem o seu próprio pool e os seus próprios números, ou zeros se não tiver nenhum, e uma thread
+  sem event loop recebe um `RuntimeError`. Se a sua biblioteca de métricas coleta em uma thread própria, deixe uma tarefa como a de cima guardar os números para ela.
+- Com `CONN_HEALTH_CHECKS` no PostgreSQL, uma tarefa não está em `waiting` enquanto a sua conexão é verificada, nem na pausa antes da próxima
+  tentativa quando as verificações falham. Por isso, depois de um failover, o pool pode parecer livre por alguns segundos enquanto há consultas esperando.
+- Uma conexão que o servidor fechou continua em `idle` até que uma consulta esteja prestes a recebê-la. No MySQL, MariaDB e Oracle, também uma que ficou sem uso por mais tempo que `max_idle`.
+- Um alias que não está em `DATABASES`, ou cujo banco de dados o Asyncopation não pode usar, lança `ImproperlyConfigured`.
+- Dentro de [`rolled_back()`](testing-PT.md) você vê o pool real: o teste retém uma conexão, e uma tarefa do teste que espera a sua vez
+  nessa conexão não conta em `waiting`.
+- Leia os campos pelo nome. Versões posteriores podem adicionar outros.

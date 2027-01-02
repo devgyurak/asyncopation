@@ -767,7 +767,7 @@ lazily, so `import asyncopation` imports no driver; `engines.resolve_engine` res
 `django.contrib.gis.db.backends.*` engine, recorded as that alias's error rather than failing
 `configure()`), and `AliasConfig.engine_name` keeps that canonical key for the factory, wrapper and
 rollback traits; `registry` holds drivers by `(alias, loop)`,
-server info by alias, read-only `PoolStats` and the in-flight statement counter (used by the
+server info by alias, read-only `PoolStats` (public through `asyncopation.connection.pool_stats()`, ADR-0004 Decision 6) and the in-flight statement counter (used by the
 executors, `connection.executor`); `lifecycle.ensure_driver(alias)` is the single open path (build -> `open()` ->
 probe -> inject, under a per-`(alias, loop)` lock) shared by `setup()` and the lazy fallback;
 `close(timeout)` refuses new opens, waits for in-flight statements, open pin blocks and streams, closes the current loop's

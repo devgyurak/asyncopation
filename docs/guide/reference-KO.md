@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=6e52097b8674 -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=0a216283f1e1 -->
 # API 참조
 
 공개 이름 전부와 그것을 설명하는 쪽이다. 그 밖의 것과 밑줄로 시작하는 모듈, 속성은 내부용이며 예고 없이 바뀔 수 있다.
@@ -64,6 +64,7 @@
 | `add_interceptor(fn)`, `remove_interceptor(fn)` | 프로세스 전체의 인터셉터 |
 | `QueueObserver(maxsize=1000)` | 이벤트를 async 소비자에게 넘긴다 |
 | `QueryEvent` | 옵저버가 받는 것 |
+| `pool_stats(alias="default")` | 이 이벤트 루프의 풀에서 사용 중인 연결, 쉬는 연결, 기다리는 태스크의 수를 `PoolStats`로 돌려준다([관찰](observing-KO.md#풀의-숫자)) |
 
 `setup`, `close`, `configure`, `observe`, `intercept`도 여기에 있다.
 

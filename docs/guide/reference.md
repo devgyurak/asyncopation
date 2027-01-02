@@ -65,6 +65,7 @@ methods) is Django's, and a QuerySet it returns is wrapped again.
 | `add_interceptor(fn)`, `remove_interceptor(fn)` | interceptors for the whole process |
 | `QueueObserver(maxsize=1000)` | hands the events to an async consumer |
 | `QueryEvent` | what an observer gets |
+| `pool_stats(alias="default")` | connections in use, idle and waited for in the pool of this event loop, as a `PoolStats` ([observing](observing.md#pool-numbers)) |
 
 `setup`, `close`, `configure`, `observe` and `intercept` are here too.
 

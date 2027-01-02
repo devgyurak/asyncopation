@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/workflow.md source-sha256=b0c37968bcbc -->
+<!-- i18n: source=docs/workflow.md source-sha256=93d0505e4371 -->
 # 에이전트 개발 워크플로
 
 원문(영어): [workflow.md](workflow.md)
@@ -188,6 +188,10 @@ README만 보여준다), 빌드하고, wheel을 세 드라이버와 함께 한 �
 (`website/astro.config.mjs`)에 자리가 없을 때, CHANGELOG의 버전 제목이 `## [X.Y.Z] - YYYY-MM-DD` 형식이
 아닐 때, 태그의 버전에 해당하는 섹션이 없을 때 빌드가 실패한다. 시험판 섹션과 `## [Unreleased]`는 허용되고
 사이트에 나오지 않는다.
+
+**링크 미리보기 이미지.** `website/assets/share.html`이 `share.png`와 `share-es.png`, `-ko`, `-pt`의 원본이다. 다시 만드는 방법은 그 파일의 첫
+줄들에 있다. 페이지에 그 언어의 이미지가 없으면 빌드가 실패한다. 저장소의 GitHub 소셜 미리보기는 저장소 설정에서 직접
+올린다. `share.png`의 크기가 거기에 맞는다.
 
 **확인.** `make website`를 실행한 뒤 `make website-dev`로 http://localhost:4321 을 연다. 검색은 빌드한 사이트에서만
 된다: `cd website && npm run preview`.

@@ -1,5 +1,6 @@
 // Fails when a page in dist/ points to a page, a file or an anchor of the site that does not exist, or when the
-// inline code of a document is not in its page exactly as it is written there.
+// inline code of a document is not in its page exactly as it is written there. Also when a page has no picture for a
+// shared link, or one in another language than its own.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,12 +21,19 @@ for (const name of readdirSync(DIST, { recursive: true })) {
   const html = readFileSync(join(DIST, name), 'utf8');
   const ids = new Set([...html.matchAll(/\sid="([^"]*)"/g)].map(([, id]) => decode(id)));
   const links = [...html.matchAll(/\s(?:href|src)="([^"]*)"/g)].map(([, url]) => decode(url));
+  const shared = [...html.matchAll(/<meta (?:property="og:image"|name="twitter:image") content="([^"]*)"/g)].map(([, url]) => decode(url));
+  const locale = html.match(/<meta property="og:locale" content="([a-z]+)_/)?.[1];
+  links.push(...shared);
   const code = new Set([...html.matchAll(/<code[^>]*>(.*?)<\/code>/gs)].map(([, text]) => flat(decode(text.replace(/<[^>]*>/g, '')))));
-  pages.set(`/${name.replace(/index\.html$/, '')}`, { ids, links, code, alerts: /\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/.test(html.replace(/<(pre|code|button)\b.*?<\/\1>/gs, '')) });
+  pages.set(`/${name.replace(/index\.html$/, '')}`, { ids, links, shared, locale, code, alerts: /\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/.test(html.replace(/<(pre|code|button)\b.*?<\/\1>/gs, '')) });
 }
 
 const problems = new Set();
 for (const [path, { alerts }] of pages) if (alerts) problems.add(`${path}: an alert box of GitHub is shown as text`);
+for (const [path, { shared, locale }] of pages) {
+  const image = `${ORIGIN}/${locale === 'en' ? 'share' : `share-${locale}`}.png`;
+  if (shared.length !== 2 || shared.some((url) => url !== image)) problems.add(`${path}: the picture of a shared link is not ${image}`);
+}
 let checked = 0;
 for (const [path, { links }] of pages) {
   for (const link of links) {

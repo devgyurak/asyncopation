@@ -13,7 +13,19 @@ export const onRequest = defineRouteMiddleware(({ locals, site }) => {
   const version = entry.id.match(/(?:^|\/)releases\/(\d.*)$/)?.[1];
 
   // Release notes are English at the address of every language.
-  meta('og:locale')!.attrs!.content = TERRITORIES[version ? 'root' : (locale ?? 'root')]!;
+  const language = version ? 'root' : (locale ?? 'root');
+  meta('og:locale')!.attrs!.content = TERRITORIES[language]!;
+
+  // The picture of a shared link: assets/share.html.
+  const image = new URL(language === 'root' ? '/share.png' : `/share-${language}.png`, site).href;
+  const alt = texts[(language === 'root' ? 'en' : language) as keyof typeof texts].search.share;
+  head.push(
+    { tag: 'meta', attrs: { property: 'og:image', content: image } },
+    { tag: 'meta', attrs: { property: 'og:image:width', content: '1200' } },
+    { tag: 'meta', attrs: { property: 'og:image:height', content: '630' } },
+    { tag: 'meta', attrs: { property: 'og:image:alt', content: alt } },
+    { tag: 'meta', attrs: { name: 'twitter:image', content: image } },
+  );
 
   if (entry.id === '404') {
     // One page for every wrong address: it has no address of its own, and no other languages.

@@ -323,7 +323,10 @@ function landing(language, suffix) {
 
 function copyBranding() {
   cpSync(join(SITE, '../branding/icons'), PUBLIC, { recursive: true });
-  cpSync(join(SITE, 'assets/share.png'), join(PUBLIC, 'share.png'));
+  for (const language of Object.keys(LANGUAGES)) {
+    const name = language === 'en' ? 'share.png' : `share-${language}.png`;
+    cpSync(join(SITE, 'assets', name), join(PUBLIC, name));
+  }
   for (const name of ['asyncopation-horizontal-color', 'asyncopation-horizontal-on-dark']) {
     cpSync(join(SITE, `../branding/logo/${name}.svg`), join(GENERATED, `brand/${name}.svg`));
   }

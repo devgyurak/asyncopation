@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/workflow.md source-sha256=93d0505e4371 -->
+<!-- i18n: source=docs/workflow.md source-sha256=2c7f2867c664 -->
 # 에이전트 개발 워크플로
 
 원문(영어): [workflow.md](workflow.md)
@@ -191,7 +191,7 @@ README만 보여준다), 빌드하고, wheel을 세 드라이버와 함께 한 �
 
 **링크 미리보기 이미지.** `website/assets/share.html`이 `share.png`와 `share-es.png`, `-ko`, `-pt`의 원본이다. 다시 만드는 방법은 그 파일의 첫
 줄들에 있다. 페이지에 그 언어의 이미지가 없으면 빌드가 실패한다. 저장소의 GitHub 소셜 미리보기는 저장소 설정에서 직접
-올린다. `share.png`의 크기가 거기에 맞는다.
+올린다. `share.png`를 쓸 수 있는 크기다(GitHub 권장은 1280 x 640).
 
 **확인.** `make website`를 실행한 뒤 `make website-dev`로 http://localhost:4321 을 연다. 검색은 빌드한 사이트에서만
 된다: `cd website && npm run preview`.

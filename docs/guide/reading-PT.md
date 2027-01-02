@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reading.md source-sha256=76e0f5988f30 -->
+<!-- i18n: source=docs/guide/reading.md source-sha256=34d5086c6885 -->
 # Leitura de dados
 
 `aq()` envolve qualquer QuerySet ou manager. Encadeie-o como de costume e use `await` na avaliação: o Django gera o SQL e um
@@ -101,7 +101,7 @@ async def book_list(request):
     )
 ```
 
-São duas consultas, a contagem e as linhas, mais as de `prefetch_related()`, se houver; sem nenhuma linha, só a contagem. Uma página lida depois do mesmo paginador não conta de novo. Todos os métodos do paginador e das suas páginas funcionam, e também `async for` sobre ambos.
+São duas consultas, a contagem e as linhas, mais as de `prefetch_related()`, se houver; sem nenhuma linha, só a contagem. Uma página do mesmo paginador lida depois não conta de novo. Todos os métodos do paginador e das suas páginas funcionam, e também `async for` sobre ambos; `len(page)` e `page[0]` precisam antes de `aget_object_list()`.
 
 - Passe um QuerySet, não o manager: `AsyncPaginator(Book.aobjects, 25)` lança `TypeError` ao ler uma página, porque um manager não aceita slices.
   `Book.aobjects.order_by("pk")` é um QuerySet. Sem uma ordem, o Django avisa (`UnorderedObjectListWarning`), porque então linhas podem faltar ou aparecer duas vezes.

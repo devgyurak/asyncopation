@@ -1,5 +1,4 @@
 <!-- i18n: source=docs/guide/reading.md source-sha256=590cfdb5a048 -->
-<!-- i18n: source=docs/guide/reading.md source-sha256=3cb4f6789f24 -->
 # Leitura de dados
 
 `aq()` envolve qualquer QuerySet ou manager. Encadeie-o como de costume e use `await` na avaliação: o Django gera o SQL e um

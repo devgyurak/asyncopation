@@ -1554,7 +1554,7 @@ verified_against = "6.1.4"
 owner = "django.db.models.query.QuerySet"
 names = ["_fetch_all", "_prefetch_related_objects", "__iter__", "aiterator", "__aiter__"]
 used_by = ["src/asyncopation/_django/own_iteration.py"]
-reason = "Identity only: the methods that Django calls when it reads rows and the engine goes around. The system check `asyncopation.W004` names a class that overrides one (ADR-0023 Decision 11)"
+reason = "Identity only: methods with which a project can change the rows, and which the engine does not call for the rows of a query. The system check `asyncopation.W004` names a class that overrides one (ADR-0023 Decision 11)"
 verified_against = "6.1.4"
 
 # Reused as is: the engine's SendSignal request awaits `Signal.asend` (ADR-0013 Decision 7). Its AST

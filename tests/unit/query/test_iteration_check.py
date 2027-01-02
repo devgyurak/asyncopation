@@ -7,6 +7,7 @@ from asyncopation.apps import check_skipped_iteration
 from tests.support.iteration_check import (
     MODELS,
     messages,
+    refused_by_a_save,
     reported,
     reported_without_django_s_copies,
 )
@@ -35,6 +36,10 @@ def test_each_method_is_reported(name):
         ("switched-off", ["objects: Off overrides __iter__()"]),
         ("from-queryset", ["objects: Own_fetch_all overrides _fetch_all()"]),
         ("get-queryset", ["objects: Own_fetch_all overrides _fetch_all()"]),
+        (
+            "get-queryset-without-from-queryset",
+            ["objects: Own_fetch_all overrides _fetch_all()"],
+        ),
         ("get-queryset-fails", ["objects: Own_fetch_all overrides _fetch_all()"]),
         ("get-queryset-fails-without-a-class", []),
         ("a-function-makes-the-queryset", ["objects: Own_fetch_all overrides _fetch_all()"]),
@@ -64,6 +69,13 @@ def test_a_manager_is_passed_over_when_django_s_copies_cannot_be_told():
     found = reported_without_django_s_copies("manager-s-aiterator")
     # then
     assert found == []
+
+
+def test_a_save_takes_a_base_manager_that_from_queryset_did_not_make():
+    # when
+    refused = refused_by_a_save("get-queryset-without-from-queryset")
+    # then
+    assert refused is None
 
 
 def test_the_message_says_what_to_do():

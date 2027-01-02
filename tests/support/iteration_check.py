@@ -11,9 +11,11 @@ from django.apps.registry import Apps
 from django.core import checks
 from django.db import models
 from django.db.models import QuerySet
+from django.db.models.manager import BaseManager
 
 from asyncopation import AsyncModel, AsyncObjects
 from asyncopation._django import own_iteration
+from asyncopation._django.save import refuse_steps
 from asyncopation.apps import check_skipped_iteration
 
 _registry = Apps()
@@ -87,6 +89,18 @@ class OwnAiterator(models.Manager):
         return self.get_queryset().aiterator(chunk_size)
 
 
+class OnTheBase(BaseManager):
+    """Not made by ``from_queryset()``: it has no ``_queryset_class``, and passes names on by itself."""
+
+    def get_queryset(self) -> Any:
+        return Rows(self.model, using=self._db)
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("__") or name == "_queryset_class":
+            raise AttributeError(name)
+        return getattr(self.get_queryset(), name)
+
+
 class Factory(models.Manager):
     """Django only calls ``_queryset_class``: it can be a function."""
 
@@ -109,6 +123,10 @@ _MANAGERS: dict[str, dict[str, Any]] = {
     "switched-off": {"objects": _class("Off", QuerySet, __iter__=None).as_manager()},
     "from-queryset": {"objects": models.Manager.from_queryset(Rows)()},
     "get-queryset": {"objects": ByHand()},
+    "get-queryset-without-from-queryset": {
+        "objects": OnTheBase(),
+        "options": {"base_manager_name": "objects"},
+    },
     "get-queryset-fails": {"objects": Failing()},
     "get-queryset-fails-without-a-class": {"objects": FailingWithoutAClass()},
     "a-function-makes-the-queryset": {"objects": Factory()},
@@ -155,3 +173,12 @@ def reported_without_django_s_copies(name: str) -> list[str]:
     """The same when Django made the copies of its managers in another way, so that none can be told."""
     with mock.patch.object(own_iteration, "MANAGER_METHOD_CODE", None):
         return reported(name)
+
+
+def refused_by_a_save(name: str) -> str | None:
+    """Why ``asave()`` refuses the model; None: it does not."""
+    try:
+        refuse_steps(MODELS[name], "asave()")
+    except NotImplementedError as error:
+        return str(error)
+    return None

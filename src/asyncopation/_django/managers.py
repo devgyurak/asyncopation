@@ -131,7 +131,7 @@ def is_django_copy(value: Any, name: str) -> bool:
 
 def queryset_class_of(manager: Any) -> Any:
     """The class of the QuerySets of ``manager``. A ``get_queryset()`` of the project is called for it."""
-    declared = manager._queryset_class
+    declared = getattr(type(manager), "_queryset_class", None)  # only `from_queryset()` sets it
     # Django only calls it, so a function that makes the QuerySet works there too.
     if type(manager).get_queryset is BaseManager.get_queryset and isinstance(declared, type):
         return declared

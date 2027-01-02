@@ -72,7 +72,7 @@ class Methods:
         return None
 
 
-class FailingWithoutAClass(models.Manager.from_queryset(Methods)):  # ty: ignore[unsupported-base]
+class FailingWithoutAClass(models.Manager.from_queryset(Methods)):  # ty: ignore[unsupported-base, invalid-argument-type]
     def get_queryset(self) -> Any:
         raise LookupError("no tenant")
 

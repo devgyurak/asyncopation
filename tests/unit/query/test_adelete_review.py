@@ -234,4 +234,4 @@ def test_adelete_refusal_of_a_soft_delete_queryset_names_the_way_out(no_sql):
     wrapper = aq(soft_delete_queryset())
     # when / then
     with pytest.raises(NotImplementedError, match=r"aq_base\(self\)\.adelete"):
-        wrapper.adelete()
+        wrapper.adelete()  # ty: ignore[unused-coroutine]

@@ -272,6 +272,7 @@ behind the class the call is written in, as `super()` does: `versions.next_versi
 The read methods have the same layers (#147, Decision 11): `_django.own_reads` first compares the methods of the class with Django's, which is all that a plain QuerySet costs, and
 asks `version_layer` only when one differs. The deferred keys that a prefetch or a write loads with one query refuse a class with its own `get()`. The calls that Django makes inside a read (`get()` of `earliest()`, `afetch()` and `arefresh_from_db()`, `exists()` of `contains()`,
 `in_bulk()` for deferred fields) go through `own_read`; in a core they are an `Await`.
+Overrides of `_fetch_all()`, `__iter__()` and the like are skipped for the rows of a query, without an error: `_django.own_iteration` finds them for the system check `asyncopation.W004` (#195).
 
 Saving (#20, [ADR-0014](adr/0014-async-writes.md)): `asave(obj)` first refuses, when called, a model whose
 own `save()` or whose override of a step of it the port would skip; a model with an `asave()` marked by

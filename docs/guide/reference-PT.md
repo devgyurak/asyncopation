@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reference.md source-sha256=cbeb270c13aa -->
+<!-- i18n: source=docs/guide/reference.md source-sha256=6e52097b8674 -->
 # Referência da API
 
 Todos os nomes públicos, com a página que explica cada um. Todo o resto, e todo módulo ou atributo que começa
@@ -9,7 +9,7 @@ com um sublinhado, é interno e pode mudar sem aviso prévio.
 | Nome | O que faz |
 |---|---|
 | `aq(queryset_or_manager)` | um [`AsyncQuerySet`](reading-PT.md) em volta de um QuerySet, um manager ou um manager relacionado |
-| `AsyncObjects()` | [`aobjects = AsyncObjects()`](reading-PT.md#aobjects-o-nível-do-manager) em um modelo; `AsyncObjects.attach(Model)` para um que você não pode editar; crie uma subclasse para os seus próprios métodos assíncronos de manager |
+| `AsyncObjects()` | [`aobjects = AsyncObjects()`](reading-PT.md#aobjects-o-nível-do-manager) em um modelo; `AsyncObjects.attach(Model)` para um que você não pode editar; crie uma subclasse para os seus próprios métodos assíncronos de manager. `manage.py check` avisa sobre [classes que mudam as linhas durante a leitura](reading-PT.md#classes-que-mudam-as-linhas-durante-a-leitura) (`asyncopation.W004`) |
 | `AsyncQuerySet` | o tipo que `aq()` retorna; nunca criado à mão |
 | `declare(queryset)` | uma [consulta compilada uma única vez](reading-PT.md#consultas-executadas-com-frequência-declare) e avaliada com outros valores |
 | `Param(name)` | o lugar de um valor nela |

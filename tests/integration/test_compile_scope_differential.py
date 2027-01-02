@@ -1,8 +1,6 @@
 """Compile-only wrapper inside compile_scope generates the same SQL as Django's real wrapper.
 
 Runs on PostgreSQL, MySQL and MariaDB (the SearchHeadline tests on PostgreSQL only).
-
-TODO(#6): materialization outside the scope is verified when the executor lands.
 """
 
 from functools import partial

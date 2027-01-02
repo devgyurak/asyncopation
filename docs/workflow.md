@@ -202,9 +202,12 @@ starts it for its tag, except an alpha, beta or release candidate. It is a run o
 as it is. To repeat it, or to publish a change of `website/` between two releases:
 `gh workflow run website.yml --ref develop -f tag=vX.Y.Z`, with the tag of the last release. Only the latest release on PyPI can be published, so a late or repeated run cannot bring back old documents.
 
-**Once, before the first publication.** Create the GitHub environment `website`, allow only the branch `develop` and tags
-`v*`, and add the secrets `CLOUDFLARE_API_TOKEN` (template "Edit Cloudflare Workers", limited to the account and the zone
-`devgyurak.com`) and `CLOUDFLARE_ACCOUNT_ID` to it.
+**Access to Cloudflare.** The workflow reads two secrets of the repository: `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID`. Make the token from the template "Edit Cloudflare Workers", limited to the account and the zone
+`devgyurak.com`. To replace it: `gh secret set CLOUDFLARE_API_TOKEN`. GitHub made the environment `website` in the first
+run; it has no limits and no secrets of its own. So a workflow on any branch of this repository can use the token; a pull
+request from a fork cannot. To limit it further, allow only the branch `develop` and tags `v*` in the environment, add
+both secrets to it, and then delete the two of the repository. The workflow needs no change for that.
 
 **Packages.** Trivy checks `website/package-lock.json`. Update with `npm update` in `website/`; `overrides` in
 `package.json` holds fixed versions of packages that Astro and wrangler still ask for in a vulnerable one. Remove an entry

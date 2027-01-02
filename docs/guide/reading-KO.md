@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reading.md source-sha256=4ae7de646ccb -->
+<!-- i18n: source=docs/guide/reading.md source-sha256=5c2632a024ba -->
 # 데이터 읽기
 
 `aq()`는 모든 QuerySet과 매니저를 감싼다. 평소처럼 체이닝한 뒤 평가를 `await`한다. SQL은 Django가 만들고 네이티브 async
@@ -76,6 +76,33 @@ async with contextlib.aclosing(aq(Book.objects.all()).aiterator(chunk_size=500))
   중첩 블록이 끝나면 그 안에서 시작한 스트림은 닫힌다. `prefetch_related()` 때문에 가져온 행은 바깥
   블록에서 계속 읽을 수 있다.
 - `prefetch_related()`와 `afetch()`는 청크 하나 단위로 관계를 로드한다.
+
+## 페이지 나누기: Django의 `AsyncPaginator`
+
+`django.core.paginator.AsyncPaginator`에 `aobjects`나 `aq()`의 QuerySet을 그대로 넘기면 된다.
+
+```python
+from django.core.paginator import AsyncPaginator
+
+
+async def book_list(request):
+    paginator = AsyncPaginator(Book.aobjects.order_by("title", "pk"), per_page=25)
+    page = await paginator.aget_page(request.GET.get("page"))
+    context = {
+        "books": await page.aget_object_list(),
+        "number": page.number,
+        "last": await paginator.anum_pages(),
+    }
+    return render(request, "books.html", context)
+```
+
+한 페이지에 쿼리는 두 번이다. 전체 개수와 그 페이지의 행이다. 메서드는 모두 동작하고, 페이지나 paginator를 `async for`로 도는 것도 된다.
+
+- 매니저가 아니라 QuerySet을 넘긴다. `AsyncPaginator(Book.aobjects, 25)`는 페이지를 읽을 때 `TypeError`를 낸다. 매니저는 슬라이싱할 수 없기 때문이다.
+  `Book.aobjects.order_by("pk")`는 QuerySet이다. 정렬이 없으면 행이 빠지거나 두 번 나올 수 있어서 Django가 경고한다(`UnorderedObjectListWarning`).
+- 템플릿에서는 `await`를 쓸 수 없으니, 필요한 값은 위처럼 뷰에서 읽어 둔다. `aget_object_list()`를 부른 뒤에는 템플릿에서 페이지 자체를 반복할 수 있다.
+- Django의 `Paginator`는 동기식이라 이 QuerySet들을 넘기면 `SyncEvaluationError`를 낸다. `Book.objects`를 넘긴 `AsyncPaginator`는 스레드에서 Django의 연결로 쿼리한다.
+- API 프레임워크에는 자체 페이지네이션이 있다. [API 프레임워크](api-frameworks-KO.md)를 본다.
 
 ## 자주 실행하는 쿼리: `declare()`
 

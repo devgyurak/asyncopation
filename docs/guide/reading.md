@@ -78,6 +78,33 @@ async with contextlib.aclosing(aq(Book.objects.all()).aiterator(chunk_size=500))
   it; the rows fetched for `prefetch_related()` can still be read in the outer block.
 - `prefetch_related()` and `afetch()` load relations for one chunk at a time.
 
+## Pages: Django's `AsyncPaginator`
+
+`django.core.paginator.AsyncPaginator` takes a QuerySet of `aobjects` or `aq()` as it is:
+
+```python
+from django.core.paginator import AsyncPaginator
+
+
+async def book_list(request):
+    paginator = AsyncPaginator(Book.aobjects.order_by("title", "pk"), per_page=25)
+    page = await paginator.aget_page(request.GET.get("page"))
+    context = {
+        "books": await page.aget_object_list(),
+        "number": page.number,
+        "last": await paginator.anum_pages(),
+    }
+    return render(request, "books.html", context)
+```
+
+One page takes two queries: the count and the rows. All of its methods work, `async for` over a page or over the paginator too.
+
+- Give it a QuerySet, not the manager: `AsyncPaginator(Book.aobjects, 25)` raises `TypeError` when it reads a page, because a manager cannot be sliced.
+  `Book.aobjects.order_by("pk")` is a QuerySet. Without an order Django warns (`UnorderedObjectListWarning`), since rows can then be missing or appear twice.
+- A template cannot await, so read what it needs in the view, as above. After `aget_object_list()` a template can loop over the page itself.
+- Django's `Paginator` is synchronous and raises `SyncEvaluationError` with these QuerySets. With `Book.objects`, `AsyncPaginator` queries in a thread, on Django's connection.
+- The API frameworks have paginators of their own: see [API frameworks](api-frameworks.md).
+
 ## Queries that run often: `declare()`
 
 Django builds and compiles a query again for every evaluation. For one that every request runs, declare it once, with

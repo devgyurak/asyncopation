@@ -64,8 +64,8 @@ class PoolStats:
     discarded connection in the background, and it counts until the replacement is idle; the other pools
     forget it at once. Tests therefore wait for the pool to settle.
 
-    ``idle``: the open connections that nobody has. On MySQL, MariaDB and Oracle one that is older than
-    ``max_idle``, or that the server closed, counts until a task is about to get it.
+    ``idle``: the open connections that nobody has. One that the server closed counts until a task is about to get
+    it; on MySQL, MariaDB and Oracle so does one that was idle for longer than ``max_idle``.
 
     ``waiting``: the tasks that asked for a connection and do not have it yet, also while one is being opened
     for them. With ``CONN_HEALTH_CHECKS`` PostgreSQL differs: a task does not count while its connection is

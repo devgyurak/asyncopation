@@ -438,7 +438,8 @@ psycopg and asyncmy. - work inside `async_atomic` must stay in the task that ope
    nor a waiter count, so the driver wraps `pool.acquire()` in `asyncio.timeout(timeout)` (default
    30 s) and raises `django.db.OperationalError` on expiry (the first path of this Decision), keeps
    its own `waiting` counter (acquires in progress, which includes a task still opening a
-   connection; PostgreSQL counts queued requests only) and reports `in_use = size - freesize`.
+   connection; ~~PostgreSQL counts queued requests only~~ PostgreSQL counts such a task too: corrected 2027-01-02 by
+   [ADR-0004](0004-lifecycle-and-registry.md) Decision 6, #194) and reports `in_use = size - freesize`.
    Without a task boundary between `_used.add()` and the return, a timeout can never land after a
    connection was checked out, so none leaks; no `wait_for`, `shield` or `create_task` is used.
    *Amended 2026-12-25 (#115, PR #128): asyncmy's pool gives a returned connection to whoever asks next, even when

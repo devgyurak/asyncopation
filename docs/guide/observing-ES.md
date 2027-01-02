@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/observing.md source-sha256=55d5244df611 -->
+<!-- i18n: source=docs/guide/observing.md source-sha256=0dc889658c5b -->
 # Observar consultas
 
 ## Observadores
@@ -132,7 +132,7 @@ Un `waiting` que se mantiene por encima de 0 mientras `in_use` está en `max_siz
   sin event loop recibe un `RuntimeError`. Si tu biblioteca de métricas recopila en un hilo propio, deja que una tarea como la de arriba guarde los números para ella.
 - Con `CONN_HEALTH_CHECKS` en PostgreSQL, una tarea no está en `waiting` mientras se comprueba su conexión, ni en la pausa antes del siguiente
   intento cuando las comprobaciones fallan. Por eso, tras un failover, el pool puede parecer libre durante unos segundos mientras hay consultas esperando.
-- En MySQL, MariaDB y Oracle, una conexión más antigua que `max_idle`, o que el servidor cerró, sigue en `idle` hasta que una consulta está a punto de recibirla.
+- Una conexión que el servidor cerró sigue en `idle` hasta que una consulta está a punto de recibirla. En MySQL, MariaDB y Oracle, también una que lleva sin usarse más de `max_idle`.
 - Un alias que no está en `DATABASES`, o cuya base de datos Asyncopation no puede usar, lanza `ImproperlyConfigured`.
 - Dentro de [`rolled_back()`](testing-ES.md) ves el pool real: la prueba retiene una conexión, y una tarea de la prueba que espera su turno en
   esa conexión no cuenta en `waiting`.

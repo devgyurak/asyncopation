@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/observing.md source-sha256=55d5244df611 -->
+<!-- i18n: source=docs/guide/observing.md source-sha256=0dc889658c5b -->
 # 쿼리 관찰하기
 
 ## 옵저버
@@ -130,7 +130,7 @@ async def lifespan(app):
   `RuntimeError`가 난다. 메트릭 라이브러리가 자기 스레드에서 값을 모은다면, 위와 같은 태스크가 숫자를 저장해 두게 한다.
 - PostgreSQL에서 `CONN_HEALTH_CHECKS`를 켜면, 연결을 확인하는 동안과 확인에 실패해 다음 시도를 기다리는 동안 그 태스크는 `waiting`에
   들어가지 않는다. 그래서 장애 조치(failover) 직후에는 쿼리가 기다리는데도 풀이 몇 초 동안 한가해 보일 수 있다.
-- MySQL, MariaDB, Oracle에서는 `max_idle`보다 오래됐거나 서버가 끊은 연결이, 쿼리가 그것을 받으려 할 때까지 `idle`에 남아 있다.
+- 서버가 끊은 연결은 쿼리가 그것을 받으려 할 때까지 `idle`에 남아 있다. MySQL, MariaDB, Oracle에서는 `max_idle`보다 오래 쓰이지 않은 연결도 그렇다.
 - `DATABASES`에 없는 alias나 Asyncopation이 쓸 수 없는 데이터베이스의 alias는 `ImproperlyConfigured`를 낸다.
 - [`rolled_back()`](testing-KO.md) 안에서는 실제 풀이 보인다. 테스트가 연결 하나를 잡고 있고, 그 연결에서 자기 차례를 기다리는 테스트의 태스크는
   `waiting`에 들어가지 않는다.

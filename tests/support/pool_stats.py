@@ -192,13 +192,20 @@ async def in_rolled_back() -> tuple[Seen, bool]:
     from asyncopation.connection import pool_stats, setup
     from asyncopation.testing import rolled_back
 
+    started = asyncio.Event()
+
+    async def second() -> None:
+        started.set()
+        await _query()
+
     with pool_of(2, 2):
         await setup()
         before = await _settled(in_use=0, idle=2)
         async with rolled_back():
             async with async_atomic():
-                task = asyncio.create_task(_query(), context=contextvars.Context())
-                await asyncio.sleep(0.05)
+                task = asyncio.create_task(second(), context=contextvars.Context())
+                await asyncio.wait_for(started.wait(), 5)
+                await asyncio.sleep(0.05)  # an idle connection of the pool would answer meanwhile
                 waited = not task.done()
                 during = pool_stats()
             await task

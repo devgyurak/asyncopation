@@ -220,7 +220,8 @@ def pool_stats(alias: str = "default") -> PoolStats:
     """The connections of ``alias`` that are in use, idle and waited for, in the pool of the running event loop.
 
     Counters only: it opens no pool and sends nothing. All are 0 while the pool is not open and once ``close()``
-    closes it. Another process, and another event loop of this one, has a pool and numbers of its own.
+    closes it. Another process, and another event loop of this one, has a pool and numbers of its own, or
+    zeros without a pool.
 
     Raises ``ImproperlyConfigured`` for an alias that Asyncopation cannot use, as a query does, and ``RuntimeError``
     without a running event loop (ADR-0004 Decision 6).

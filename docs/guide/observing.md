@@ -131,7 +131,7 @@ async def lifespan(app):
   without an event loop gets a `RuntimeError`. If your metrics library collects in a thread of its own, let a task like the one above store the numbers for it.
 - With `CONN_HEALTH_CHECKS` on PostgreSQL, a task is not in `waiting` while its connection is checked, nor in the pause before the next
   try when checks fail. So after a failover the pool can look idle for some seconds while queries wait.
-- On MySQL, MariaDB and Oracle a connection that is older than `max_idle`, or that the server closed, stays in `idle` until a query is about to get it.
+- A connection that the server closed stays in `idle` until a query is about to get it. On MySQL, MariaDB and Oracle so does one that was idle for longer than `max_idle`.
 - An alias that is not in `DATABASES`, or whose database Asyncopation cannot use, raises `ImproperlyConfigured`.
 - Inside [`rolled_back()`](testing.md) you see the real pool: the test holds one connection, and a task of the test that waits for its turn on
   that connection does not count in `waiting`.

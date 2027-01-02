@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reading.md source-sha256=1f71e43c543f -->
+<!-- i18n: source=docs/guide/reading.md source-sha256=590cfdb5a048 -->
 # Leer datos
 
 `aq()` envuelve cualquier QuerySet o manager. Encadénalo como siempre y haz `await` de la evaluación: Django construye el SQL y un
@@ -206,6 +206,24 @@ class BookQuerySet(models.QuerySet):
 - Un prefetch, una eliminación o una escritura que tiene que cargar una clave que diferiste (`only()`, `defer()`) lo hace con una consulta para todos los objetos. Un manager base con un `get()` propio o un `aget()` marcado propio se rechaza ahí: selecciona la clave, o cárgala antes con `afetch(obj, "author_id")`.
 - Un `count()` que solo sobrescribe una clase **manager** no se llama, igual que con el `acount()` de Django. Un `acount()` marcado de una clase manager sí se llama.
 - Una [consulta declarada](#consultas-que-se-ejecutan-a-menudo-declare) rechaza `aget()` y `afirst()` cuando la clase tiene los suyos: usa `aq(qs)` ahí.
+
+## Clases que cambian las filas al leerlas
+
+Algunas clases QuerySet sobrescriben `_fetch_all()`, `_prefetch_related_objects()`, `__iter__()`, `aiterator()` o `__aiter__()` para cambiar las filas que Django leyó.
+Asyncopation no llama a estos métodos para las filas de una consulta, y no lanza ningún error, porque algunos no cambian nada o solo lo hacen en ciertos casos. Las filas pueden ser entonces distintas de las de Django.
+`manage.py check` advierte de ellos (`asyncopation.W004`), y también de una clase de manager con un `aiterator()` propio, con el nombre del modelo, de la clase y del método:
+
+- Mira qué hace el método. Lo que puede hacer el SQL va en `get_queryset()` o `annotate()`, que sí se aplican. Si no, hazlo después de `alist()`, o lee con el QuerySet de Django.
+- Si la sobrescritura no afecta a lo que lees, silencia la advertencia en los settings. Django la silencia para todos los modelos:
+
+```python
+SILENCED_SYSTEM_CHECKS = ["asyncopation.W004"]
+```
+
+- La comprobación mira los managers de los modelos con `aobjects` y de los `AsyncModel`, y llama al `get_queryset()` que sobrescriben. Si este consulta la base de datos, también lo hace aquí.
+  Un error en él se pasa por alto. Si más tarde devuelve otra clase, por ejemplo en una petición, la comprobación no la ha visto.
+- No ve el código que solo usa `aq()` con otros modelos, un modelo relacionado sin `aobjects` que lee un prefetch, un manager que un descriptor crea al leerlo (`history` de django-simple-history),
+  un método asignado a una instancia de QuerySet ni un paquete que modifica la propia clase `QuerySet` de Django.
 
 ## SQL directo: `raw()`
 

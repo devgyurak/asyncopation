@@ -206,6 +206,24 @@ class BookQuerySet(models.QuerySet):
 - A `count()` that only a **manager** class overrides is not called, as with Django's `acount()`. A marked `acount()` of a manager class is.
 - A [declared query](#queries-that-run-often-declare) refuses `aget()` and `afirst()` when the class has its own: use `aq(qs)` there.
 
+## Classes that change the rows while they are read
+
+Some QuerySet classes override `_fetch_all()`, `_prefetch_related_objects()`, `__iter__()`, `aiterator()` or `__aiter__()` to change the rows that Django read.
+Asyncopation does not call these methods for the rows of a query, and it raises no error, because some of them change nothing or only in some cases. The rows can then differ from Django's.
+`manage.py check` warns about them (`asyncopation.W004`), and about a manager class with an `aiterator()` of its own, with the name of the model, the class and the method:
+
+- Look at what the method does. Work that the SQL can do belongs in `get_queryset()` or `annotate()`, which apply. Otherwise do it after `alist()`, or read with Django's own QuerySet.
+- When the override does not matter for what you read, silence the warning in the settings. Django silences it for all models:
+
+```python
+SILENCED_SYSTEM_CHECKS = ["asyncopation.W004"]
+```
+
+- The check looks at the managers of models with `aobjects` and of `AsyncModel`s, and calls a `get_queryset()` that they override. One that queries does so here too.
+  An error in it is passed over. When it returns another class later, for a request for example, the check has not seen that one.
+- It does not see code that only uses `aq()` on other models, a related model without `aobjects` that a prefetch reads, a manager that a descriptor makes when it is read (`history` of django-simple-history),
+  a method set on a QuerySet instance, or a package that patches Django's `QuerySet` itself.
+
 ## Raw SQL: `raw()`
 
 ```python

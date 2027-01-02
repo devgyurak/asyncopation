@@ -70,7 +70,7 @@ Option C.
    [ADR-0023](0023-declared-async-overrides.md) Decision 11*). What a refresh writes is not checked against changes other tasks made while
    the query ran, as in Django; ADR-0010 Decision 8 is about loads nobody asked for by name.
 6. **System checks.** `asyncopation.W001` also covers `AsyncModel`s; `asyncopation.W002` names those whose `adelete()` or
-   `arefresh_from_db()` is refused.
+   `arefresh_from_db()` is refused. *Clarified 2027-01-02 (#195, PR #204): `asyncopation.W004` looks at the managers of `AsyncModel`s too ([ADR-0023](0023-declared-async-overrides.md) Decision 11).*
 7. **Migrations** write the class as `asyncopation.AsyncModel`.
 
 ## Consequences

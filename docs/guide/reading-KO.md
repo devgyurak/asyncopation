@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reading.md source-sha256=1f71e43c543f -->
+<!-- i18n: source=docs/guide/reading.md source-sha256=590cfdb5a048 -->
 # 데이터 읽기
 
 `aq()`는 모든 QuerySet과 매니저를 감싼다. 평소처럼 체이닝한 뒤 평가를 `await`한다. SQL은 Django가 만들고 네이티브 async
@@ -102,7 +102,7 @@ async def book_list(request):
 쿼리는 전체 개수와 그 페이지의 행, 두 번이고 `prefetch_related()`가 있으면 그 쿼리가 더해진다. 행이 하나도 없으면 많아야 개수를 세는 쿼리 하나다. 그 뒤에 같은 paginator에서 다른 페이지를 읽을 때는 개수를 다시 세지 않는다. paginator와 페이지의 메서드는 모두 동작하고, 둘 다 `async for`로 돌 수 있다. `len(page)`와 `page[0]`은 먼저 `aget_object_list()`를 불러야 한다.
 
 - 매니저가 아니라 QuerySet을 넘긴다. `AsyncPaginator(Book.aobjects, 25)`는 페이지를 읽을 때 `TypeError`를 낸다. 매니저는 슬라이싱할 수 없기 때문이다.
-  `Book.aobjects.order_by("pk")`는 QuerySet이다. `order_by()`도 모델의 `Meta.ordering`도 없어 정렬이 없으면 행이 빠지거나 두 번 나올 수 있어서 Django가 경고한다(`UnorderedObjectListWarning`).
+  `Book.aobjects.order_by("pk")`는 QuerySet이다. 정렬(`order_by()`나 모델의 `Meta.ordering`)이 없으면 행이 빠지거나 두 번 나올 수 있어서 Django가 경고한다(`UnorderedObjectListWarning`).
 - 템플릿에서는 `await`를 쓸 수 없으니, 필요한 값은 뷰에서 읽어 넘긴다. `aget_object_list()`를 부른 뒤에는 템플릿에서 페이지 자체를 반복할 수 있다. 다만 `page.has_next` 같은 것은 거기에 없어서, Django 기본 설정에서는 오류 없이 아무것도 표시되지 않는다.
 - Django의 `Paginator`는 동기식이라 이 QuerySet들을 넘기면 `SyncEvaluationError`를 낸다. `Book.objects`의 QuerySet을 넘긴 `AsyncPaginator`는 스레드에서 Django의 연결로 쿼리한다.
 - API 프레임워크에는 자체 페이지네이션이 있다. [API 프레임워크](api-frameworks-KO.md)를 본다.
@@ -202,6 +202,24 @@ class BookQuerySet(models.QuerySet):
 - `only()`나 `defer()`로 미뤄 둔 키를 프리페치, 삭제, 쓰기가 읽어야 할 때는 모든 객체를 쿼리 하나로 읽는다. 직접 정의한 `get()`이나 표시한 `aget()`이 있는 base manager는 거기서 거부된다. 그 키를 함께 조회하거나 미리 `afetch(obj, "author_id")`로 불러온다.
 - **매니저** 클래스에서만 오버라이드한 `count()`는 Django의 `acount()`에서처럼 호출되지 않는다. 매니저 클래스에 표시한 `acount()`는 호출된다.
 - [선언한 쿼리](#자주-실행하는-쿼리-declare)는 클래스에 직접 정의한 것이 있으면 `aget()`과 `afirst()`를 거부한다. 그때는 `aq(qs)`를 쓴다.
+
+## 읽는 동안 행을 바꾸는 클래스
+
+어떤 QuerySet 클래스는 Django가 읽은 행을 바꾸려고 `_fetch_all()`, `_prefetch_related_objects()`, `__iter__()`, `aiterator()`, `__aiter__()`를 오버라이드한다.
+Asyncopation은 쿼리로 읽은 행에 대해 이 메서드들을 호출하지 않고 오류도 내지 않는다. 아무것도 바꾸지 않거나 특정한 경우에만 바꾸는 것도 있기 때문이다. 그래서 결과가 Django와 다를 수 있다.
+`manage.py check`가 모델, 클래스, 메서드의 이름과 함께 경고한다(`asyncopation.W004`). 매니저 클래스가 직접 정의한 `aiterator()`도 경고한다.
+
+- 그 메서드가 무엇을 하는지 본다. SQL로 할 수 있는 일은 그대로 적용되는 `get_queryset()`이나 `annotate()`로 옮긴다. 아니면 `alist()` 뒤에 하거나, Django의 QuerySet으로 읽는다.
+- 읽는 내용에 영향이 없는 오버라이드라면 settings에서 경고를 끈다. Django는 모든 모델에 대해 끈다.
+
+```python
+SILENCED_SYSTEM_CHECKS = ["asyncopation.W004"]
+```
+
+- `aobjects`가 있는 모델과 `AsyncModel`의 매니저를 검사하며, 매니저가 오버라이드한 `get_queryset()`을 호출한다. 그 안에서 쿼리를 실행한다면 이때도 실행된다.
+  거기서 난 오류는 그냥 넘어간다. 나중에, 예를 들어 요청 중에 다른 클래스를 돌려주는 경우 그 클래스는 검사하지 못한다.
+- 다른 모델에 `aq()`만 쓰는 코드, prefetch가 읽는 `aobjects` 없는 관련 모델, 읽을 때 디스크립터가 만드는 매니저(django-simple-history의 `history`),
+  QuerySet 인스턴스에 직접 붙인 메서드, Django의 `QuerySet` 자체를 패치하는 패키지는 찾지 못한다.
 
 ## 직접 쓴 SQL: `raw()`
 

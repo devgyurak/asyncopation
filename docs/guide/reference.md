@@ -8,7 +8,7 @@ with an underscore, is internal and may change without notice.
 | Name | What it does |
 |---|---|
 | `aq(queryset_or_manager)` | an [`AsyncQuerySet`](reading.md) around a QuerySet, a manager or a related manager |
-| `AsyncObjects()` | [`aobjects = AsyncObjects()`](reading.md#aobjects-the-manager-level) on a model; `AsyncObjects.attach(Model)` for one you cannot edit; subclass it for your own async manager methods |
+| `AsyncObjects()` | [`aobjects = AsyncObjects()`](reading.md#aobjects-the-manager-level) on a model; `AsyncObjects.attach(Model)` for one you cannot edit; subclass it for your own async manager methods. `manage.py check` warns about [classes that change the rows while they are read](reading.md#classes-that-change-the-rows-while-they-are-read) (`asyncopation.W004`) |
 | `AsyncQuerySet` | the type `aq()` returns; never created by hand |
 | `declare(queryset)` | a [query compiled once](reading.md#queries-that-run-often-declare) and evaluated with other values |
 | `Param(name)` | the place of a value in it |

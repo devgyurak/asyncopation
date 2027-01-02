@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/migration.md source-sha256=5dd86faf5295 -->
+<!-- i18n: source=docs/guide/migration.md source-sha256=a9b9133f7e35 -->
 # Como migrar do ORM assíncrono do Django
 
 No Django, `aget()`, `acreate()`, `asave()` e `async for` executam o ORM síncrono em uma thread
@@ -81,7 +81,7 @@ síncronas continuam usando a conexão do Django, em uma thread quando são cham
   de manager, sem uma [versão assíncrona declarada](writing-PT.md#classes-de-queryset-e-de-manager-com-métodos-próprios); sobrescritas das etapas internas `_insert()`, `_batched_insert()`, `_raw_delete()` e `_earliest()`; e descritores de
   relação seus.
 - Não são chamados, sem que haja erro: um `count()` ou outro método de leitura sobrescrito por uma classe de **manager**, e um `iterator()`: `acount()` e `aiterator()` do Django também não
-  os chamam. Outros três também não são chamados, embora **o Django os chame**: uma sobrescrita de `_fetch_all()`, `__iter__()`, `aiterator()` ou `__aiter__()`, um método definido em uma instância de QuerySet e um método que um pacote injeta (monkey patch) na própria classe `QuerySet` do Django. Verifique se os pacotes que você usa contêm algo assim. `get_queryset()` e os seus métodos encadeáveis são respeitados.
+  os chamam. Outros três não são chamados para as linhas de uma consulta, embora **o Django os chame**: uma sobrescrita de `_fetch_all()`, `_prefetch_related_objects()`, `__iter__()`, `aiterator()` ou `__aiter__()` ([`manage.py check` aponta muitas delas](reading-PT.md#classes-que-mudam-as-linhas-durante-a-leitura)), um método definido em uma instância de QuerySet e um método que um pacote injeta (monkey patch) na própria classe `QuerySet` do Django. Verifique se os pacotes que você usa contêm algo assim. `get_queryset()` e os seus métodos encadeáveis são respeitados.
 - Um handler de `on_delete` personalizado recebe um collector que apenas registra e tem [uma parte dos métodos do collector do Django](writing-PT.md#o-seu-código-em-uma-exclusão).
 - Uma instrução cancelada no MySQL e no MariaDB continua sendo executada no servidor, a menos que você ative
   `kill_on_cancel` ([MySQL](mysql-PT.md)). No Oracle, uma instrução que espera por um bloqueio também continua ([Oracle](oracle-PT.md#instruções-canceladas)).

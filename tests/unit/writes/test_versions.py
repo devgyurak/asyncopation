@@ -151,7 +151,7 @@ def test_the_class_a_call_names_is_one_of_the_manager_s():
 def test_the_base_of_a_manager_has_no_adelete(compile_env):
     # when / then
     with pytest.raises(AttributeError, match=r"has no adelete\(\)"):
-        aq_base(Managed.objects).adelete()
+        aq_base(Managed.objects).adelete()  # ty: ignore[unused-coroutine]
 
 
 def test_aq_base_takes_a_queryset_or_a_manager():

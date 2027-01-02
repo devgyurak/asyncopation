@@ -155,7 +155,7 @@ async def _connect_raw(
 
     raw.close = aborting_close
     try:
-        await raw.connect()
+        await raw.connect()  # ty: ignore[unused-coroutine] - asyncmy's stub is wrong
     except BaseException:
         _abort_connection(raw, original_close)
         raw.__dict__.pop("close", None)

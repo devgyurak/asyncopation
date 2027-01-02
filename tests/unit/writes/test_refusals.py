@@ -67,7 +67,7 @@ def test_asave_refuses_a_model_whose_own_save_would_be_skipped(model, problem):
     with pytest.raises(
         NotImplementedError, match=rf"^asave\(\) of a .*{re.escape(problem)}.*async_override"
     ):
-        asave(model(name="n"))
+        asave(model(name="n"))  # ty: ignore[unused-coroutine]
 
 
 @pytest.mark.parametrize(("model", "problem"), SKIPPED_SAVES)
@@ -76,14 +76,14 @@ def test_acreate_refuses_a_model_whose_own_save_would_be_skipped(model, problem)
     objects = aq(model._base_manager.all())
     # when / then
     with pytest.raises(NotImplementedError, match=re.escape(problem)):
-        objects.acreate(name="n")
+        objects.acreate(name="n")  # ty: ignore[unused-coroutine]
 
 
 @pytest.mark.parametrize("model", [OwnSave, InheritsOwnSave, UnmarkedAsave, NewerSave])
 def test_asave_base_refuses_a_model_whose_own_save_would_be_skipped(model):
     # when / then
     with pytest.raises(NotImplementedError, match=r"overrides save\(\)|has an asave\(\)"):
-        asave_base(model(name="n"))
+        asave_base(model(name="n"))  # ty: ignore[unused-coroutine]
 
 
 @pytest.mark.parametrize("step", STEPS)
@@ -92,7 +92,7 @@ def test_asave_refuses_a_model_that_overrides_a_step_of_save(step):
     obj = STEP_MODELS[step](name="n")
     # when / then
     with pytest.raises(NotImplementedError, match=rf"overrides {step}\(\)"):
-        asave(obj)
+        asave(obj)  # ty: ignore[unused-coroutine]
 
 
 @pytest.mark.parametrize("step", STEPS)
@@ -101,7 +101,7 @@ def test_asave_base_refuses_a_model_that_overrides_a_step_of_save(step):
     obj = STEP_MODELS[step](name="n")
     # when / then
     with pytest.raises(NotImplementedError, match=rf"^asave_base\(\) .*overrides {step}\(\)"):
-        asave_base(obj)
+        asave_base(obj)  # ty: ignore[unused-coroutine]
 
 
 @pytest.mark.parametrize("step", list(BASE_MANAGER_MODELS))
@@ -110,27 +110,27 @@ def test_asave_refuses_a_base_manager_whose_queryset_overrides_the_statement(ste
     obj = BASE_MANAGER_MODELS[step](name="n")
     # when / then
     with pytest.raises(NotImplementedError, match=rf"base manager, overrides {step}\(\)"):
-        asave(obj)
+        asave(obj)  # ty: ignore[unused-coroutine]
 
 
 def test_asave_refuses_a_base_manager_that_overrides_insert_itself():
     # when / then
     with pytest.raises(NotImplementedError, match=r"InsertingManager, .*overrides _insert\(\)"):
-        asave(InsertedByItsManager(name="n"))
+        asave(InsertedByItsManager(name="n"))  # ty: ignore[unused-coroutine]
 
 
 @pytest.mark.parametrize("model", [SelectingProxy, SelectingChild])
 def test_asave_reads_select_on_save_from_the_saved_model(model):
     # when / then
     with pytest.raises(NotImplementedError, match=r"overrides exists\(\)"):
-        asave(model(name="n"))
+        asave(model(name="n"))  # ty: ignore[unused-coroutine]
 
 
 @pytest.mark.parametrize("obj", [OnlyKeyAsked(pk=1), OnlyLinkAsked(name="n")], ids=["key", "link"])
 def test_asave_refuses_an_exists_override_for_a_table_without_other_columns(obj):
     # when / then
     with pytest.raises(NotImplementedError, match=r"overrides exists\(\)"):
-        asave(obj)
+        asave(obj)  # ty: ignore[unused-coroutine]
 
 
 @pytest.mark.parametrize("model", [*UNUSED_STEPS.values(), ChildOfSelecting])
@@ -145,7 +145,7 @@ def test_asave_accepts_a_base_manager_that_overrides_what_the_save_does_not_call
 def test_asave_refuses_the_base_manager_of_a_parent():
     # when / then
     with pytest.raises(NotImplementedError, match=r"BaseManagerUpdate's base manager"):
-        asave(ChildOfBaseManager(name="n"))
+        asave(ChildOfBaseManager(name="n"))  # ty: ignore[unused-coroutine]
 
 
 def test_acreate_refuses_a_model_that_overrides_a_step_of_save():
@@ -153,7 +153,7 @@ def test_acreate_refuses_a_model_that_overrides_a_step_of_save():
     objects = aq(STEP_MODELS["save_base"]._base_manager.all())
     # when / then
     with pytest.raises(NotImplementedError, match=r"overrides save_base\(\)"):
-        objects.acreate(name="n")
+        objects.acreate(name="n")  # ty: ignore[unused-coroutine]
 
 
 @pytest.mark.parametrize("name", ["create", "acreate"])
@@ -162,7 +162,7 @@ def test_acreate_refuses_a_queryset_class_that_overrides_it(name):
     objects = aq(custom_queryset(name))
     # when / then
     with pytest.raises(NotImplementedError, match=rf"(overrides|defines an) {name}\(\)"):
-        objects.acreate(name="n")
+        objects.acreate(name="n")  # ty: ignore[unused-coroutine]
 
 
 @pytest.mark.parametrize("name", ["bulk_create", "abulk_create", "_insert", "_batched_insert"])
@@ -171,7 +171,7 @@ def test_abulk_create_refuses_a_queryset_class_that_overrides_a_step_of_it(name)
     objects = aq(custom_queryset(name))
     # when / then
     with pytest.raises(NotImplementedError, match=rf"(overrides|defines an) {name}\(\)"):
-        objects.abulk_create([Plain(name="n")])
+        objects.abulk_create([Plain(name="n")])  # ty: ignore[unused-coroutine]
 
 
 @pytest.mark.parametrize("name", ["create", "acreate"])
@@ -182,7 +182,7 @@ def test_acreate_refuses_a_manager_that_overrides_it(name):
     with pytest.raises(
         NotImplementedError, match=rf"CustomManager (overrides|defines an) {name}\(\)"
     ):
-        objects.acreate(name="n")
+        objects.acreate(name="n")  # ty: ignore[unused-coroutine]
 
 
 @pytest.mark.parametrize("name", ["bulk_create", "abulk_create"])
@@ -193,7 +193,7 @@ def test_abulk_create_refuses_a_manager_that_overrides_it(name):
     with pytest.raises(
         NotImplementedError, match=rf"CustomManager (overrides|defines an) {name}\(\)"
     ):
-        objects.abulk_create([Plain(name="n")])
+        objects.abulk_create([Plain(name="n")])  # ty: ignore[unused-coroutine]
 
 
 def test_acreate_refuses_a_related_manager_whose_manager_class_overrides_it(
@@ -203,7 +203,7 @@ def test_acreate_refuses_a_related_manager_whose_manager_class_overrides_it(
     manager = named_owner("n").with_manager
     # when / then
     with pytest.raises(NotImplementedError, match=r"overrides create\(\)"):
-        aq(manager).acreate(name="n")
+        aq(manager).acreate(name="n")  # ty: ignore[unused-coroutine]
 
 
 # -- aupdate(), abulk_update(), aget_or_create() and aupdate_or_create() --------------------------------

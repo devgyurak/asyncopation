@@ -261,7 +261,7 @@ async def test_a_twin_in_front_that_does_not_derive_from_the_mixin_does_not_coun
 async def test_acreate_refuses_what_asave_refuses():
     # when / then
     with pytest.raises(NotImplementedError, match=r"await super\(\).asave"):
-        aq(rows_of(OwnSync)).acreate(name="n")
+        aq(rows_of(OwnSync)).acreate(name="n")  # ty: ignore[unused-coroutine]
 
 
 @pytest.mark.parametrize("name", ["adelete", "arefresh_from_db"])

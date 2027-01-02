@@ -1203,7 +1203,7 @@ async def asyncmy_incremental_warmup_facts() -> IncrementalWarmupFacts:
             connection = asyncmy.connection.Connection(
                 **config.pooled_kwargs(sql_auto_is_null=False)
             )
-            await connection.connect()
+            await connection.connect()  # ty: ignore[unused-coroutine] - asyncmy's stub is wrong
             pool._free.append(connection)
             sizes.append(pool.size)
             freesizes.append(pool.freesize)

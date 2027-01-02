@@ -4,6 +4,9 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Added
+- The guide shows pages with Django's `AsyncPaginator`, which takes the QuerySets of `aobjects` and `aq()`, and tests hold it on every database ([reading](https://github.com/devgyurak/asyncopation/blob/develop/docs/guide/reading.md#pages-djangos-asyncpaginator), #196).
+
 ## [0.2.1] - 2027-01-02
 
 **A fix for MySQL and MariaDB, support for Python 3.15, and a website for the documentation.** Update if you use MySQL or MariaDB: a server that stopped answering could hold up the start of your application without end. If your server or your `init_command` is slow, read the entry under Changed first. Nothing changes in the library for PostgreSQL and Oracle.

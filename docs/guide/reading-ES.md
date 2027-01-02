@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/guide/reading.md source-sha256=4ae7de646ccb -->
+<!-- i18n: source=docs/guide/reading.md source-sha256=1f71e43c543f -->
 # Leer datos
 
 `aq()` envuelve cualquier QuerySet o manager. Encadénalo como siempre y haz `await` de la evaluación: Django construye el SQL y un
@@ -78,6 +78,36 @@ async with contextlib.aclosing(aq(Book.objects.all()).aiterator(chunk_size=500))
   lote), y se pueden ejecutar otras consultas en el bucle. Un bloque anidado que termina cierra un stream iniciado en
   él; las filas obtenidas para `prefetch_related()` todavía se pueden leer en el bloque externo.
 - `prefetch_related()` y `afetch()` cargan las relaciones de un lote a la vez.
+
+## Páginas: el `AsyncPaginator` de Django
+
+`django.core.paginator.AsyncPaginator` acepta tal cual un QuerySet de `aobjects` o de `aq()`:
+
+```python
+from django.core.paginator import AsyncPaginator
+from django.http import JsonResponse
+
+
+async def book_list(request):
+    paginator = AsyncPaginator(Book.aobjects.order_by("title", "pk"), per_page=25)
+    page = await paginator.aget_page(request.GET.get("page"))
+    books = await page.aget_object_list()
+    return JsonResponse(
+        {
+            "books": [book.title for book in books],
+            "page": page.number,
+            "pages": await paginator.anum_pages(),
+        }
+    )
+```
+
+Son dos consultas, el recuento y las filas, más las de `prefetch_related()` si lo hay. Si no hay filas, como mucho el recuento. Una página del mismo paginador que leas después no vuelve a contar. Funcionan todos los métodos del paginador y de sus páginas, y también `async for` sobre ambos; `len(page)` y `page[0]` necesitan antes `aget_object_list()`.
+
+- Pásale un QuerySet, no el manager: `AsyncPaginator(Book.aobjects, 25)` lanza `TypeError` al leer una página, porque un manager no admite slices.
+  `Book.aobjects.order_by("pk")` es un QuerySet. Sin un orden, de `order_by()` o del `Meta.ordering` del modelo, Django advierte (`UnorderedObjectListWarning`), porque entonces pueden faltar filas o aparecer dos veces.
+- Una plantilla no puede usar `await`, así que lee en la vista lo que necesita y pásaselo. Después de `aget_object_list()`, una plantilla puede recorrer la propia página, pero allí no existen `page.has_next` y similares: con la configuración predeterminada de Django no muestran nada, sin dar error.
+- El `Paginator` de Django es síncrono y lanza `SyncEvaluationError` con estos QuerySets. Con un QuerySet de `Book.objects`, `AsyncPaginator` consulta en un hilo, en la conexión de Django.
+- Los frameworks de API tienen sus propios paginadores: consulta [frameworks de API](api-frameworks-ES.md).
 
 ## Consultas que se ejecutan a menudo: `declare()`
 

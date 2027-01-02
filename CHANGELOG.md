@@ -6,6 +6,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 
 ### Added
 - **`manage.py check` warns about a QuerySet class that changes the rows while Django reads them** (`asyncopation.W004`): an override of `_fetch_all()`, `_prefetch_related_objects()`, `__iter__()`, `aiterator()` or `__aiter__()`, or an `aiterator()` of a manager class. Asyncopation does not call these for the rows of a query, so they can differ from Django's; what happens when you read has not changed. The guide says what to do, how to silence the warning, and what the check cannot see ([reading](https://github.com/devgyurak/asyncopation/blob/develop/docs/guide/reading.md#classes-that-change-the-rows-while-they-are-read), #195).
+- The guide shows pages with Django's `AsyncPaginator`, which takes the QuerySets of `aobjects` and `aq()`, and tests hold it on every database ([reading](https://github.com/devgyurak/asyncopation/blob/develop/docs/guide/reading.md#pages-djangos-asyncpaginator), #196).
 
 ## [0.2.1] - 2027-01-02
 

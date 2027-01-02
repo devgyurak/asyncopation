@@ -1,3 +1,4 @@
+<!-- i18n: source=docs/guide/reading.md source-sha256=590cfdb5a048 -->
 <!-- i18n: source=docs/guide/reading.md source-sha256=3cb4f6789f24 -->
 # Leitura de dados
 
@@ -78,6 +79,36 @@ async with contextlib.aclosing(aq(Book.objects.all()).aiterator(chunk_size=500))
   vez), e outras consultas podem ser executadas no loop. Um bloco aninhado que termina fecha um stream iniciado
   nele; as linhas buscadas para `prefetch_related()` ainda podem ser lidas no bloco externo.
 - `prefetch_related()` e `afetch()` carregam as relações de um lote por vez.
+
+## Páginas: o `AsyncPaginator` do Django
+
+`django.core.paginator.AsyncPaginator` aceita um QuerySet de `aobjects` ou de `aq()` do jeito que está:
+
+```python
+from django.core.paginator import AsyncPaginator
+from django.http import JsonResponse
+
+
+async def book_list(request):
+    paginator = AsyncPaginator(Book.aobjects.order_by("title", "pk"), per_page=25)
+    page = await paginator.aget_page(request.GET.get("page"))
+    books = await page.aget_object_list()
+    return JsonResponse(
+        {
+            "books": [book.title for book in books],
+            "page": page.number,
+            "pages": await paginator.anum_pages(),
+        }
+    )
+```
+
+São duas consultas, a contagem e as linhas, mais as de `prefetch_related()`, se houver. Sem nenhuma linha, no máximo a contagem. Uma página do mesmo paginador lida depois não conta de novo. Todos os métodos do paginador e das suas páginas funcionam, e também `async for` sobre ambos; `len(page)` e `page[0]` só funcionam depois de `aget_object_list()`.
+
+- Passe um QuerySet, não o manager: `AsyncPaginator(Book.aobjects, 25)` lança `TypeError` ao ler uma página, porque um manager não aceita slices.
+  `Book.aobjects.order_by("pk")` é um QuerySet. Sem uma ordem, de `order_by()` ou do `Meta.ordering` do modelo, o Django avisa (`UnorderedObjectListWarning`), porque então linhas podem faltar ou aparecer duas vezes.
+- Um template não pode usar `await`, então leia na view o que ele precisa e passe para ele. Depois de `aget_object_list()`, um template pode percorrer a própria página, mas `page.has_next` e similares não existem ali: com a configuração padrão do Django, não mostram nada, sem erro.
+- O `Paginator` do Django é síncrono e lança `SyncEvaluationError` com esses QuerySets. Com um QuerySet de `Book.objects`, o `AsyncPaginator` consulta em uma thread, na conexão do Django.
+- Os frameworks de API têm paginadores próprios: veja [frameworks de API](api-frameworks-PT.md).
 
 ## Consultas executadas com frequência: `declare()`
 

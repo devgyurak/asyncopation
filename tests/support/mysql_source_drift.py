@@ -14,9 +14,11 @@ import inspect
 from pathlib import Path
 from typing import Any
 
+import django
+
 from asyncopation.compile import mysql
 from asyncopation.compile.server_info import MySQLServerInfo
-from tests.support.mysql_drift import EXPECTED_PORTED
+from tests.support.mysql_drift import EXPECTED_PORTED, is_plain_dict
 
 # Set to Django's own classes (or a stand-in) by composition, not copied.
 COMPOSED: frozenset[str] = frozenset(
@@ -177,14 +179,36 @@ def _dump(node: Any) -> str:
     return ast.dump(node, annotate_fields=True, include_attributes=False)
 
 
+def _only_dict(function: ast.FunctionDef) -> ast.Dict:
+    """The one dict literal with entries in the body of `function`."""
+    (found,) = (n for n in ast.walk(function) if isinstance(n, ast.Dict) and n.keys)
+    return found
+
+
+def _ported_form(name: str, version: tuple[Any, ...]) -> ast.AST:
+    """What Django `version` has for the ported method `name`: the method, or only its dict."""
+    ours = _function(wrapper_class(our_tree()), name)
+    return _only_dict(ours) if is_plain_dict(name, version) else ours
+
+
+def _djangos_form(cls: ast.ClassDef, name: str) -> ast.AST | None:
+    """The method `name` of Django's class, or the value assigned to that name."""
+    methods = (n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == name)
+    return next(methods, None) or _value(cls, name)
+
+
+def function_differs(
+    name: str, theirs: ast.ClassDef, version: tuple[Any, ...] = django.VERSION
+) -> bool:
+    """Whether Django's `name` is anything else than the ported one in the form of `version`."""
+    form = _djangos_form(theirs, name)
+    return form is None or _dump(form) != _dump(_ported_form(name, version))
+
+
 def differing_functions() -> list[str]:
     """Names of the ported methods whose AST (decorators included) differs from Django's."""
-    ours, theirs = wrapper_class(our_tree()), wrapper_class(django_tree())
-    return [
-        name
-        for name in SAME_FUNCTIONS
-        if _dump(_function(ours, name)) != _dump(_function(theirs, name))
-    ]
+    theirs = wrapper_class(django_tree())
+    return [name for name in SAME_FUNCTIONS if function_differs(name, theirs)]
 
 
 def differing_assignments() -> list[str]:
@@ -473,6 +497,28 @@ def member_names_of(source: str) -> set[str]:
     return member_names(parsed_class(source))
 
 
+def constraints_differ(source: str, version: tuple[int, int]) -> bool:
+    """`function_differs` for ``data_type_check_constraints`` over a snippet of a wrapper class."""
+    return function_differs("data_type_check_constraints", parsed_class(source), version)
+
+
+_CONSTRAINTS = (
+    "{{'PositiveBigIntegerField': '`%(column)s` >= 0', "
+    "'PositiveIntegerField': '`%(column)s` >= {limit}', "
+    "'PositiveSmallIntegerField': '`%(column)s` >= 0'}}"
+)
+CONSTRAINTS_DICT = (
+    "class DatabaseWrapper:\n    data_type_check_constraints = " + _CONSTRAINTS + "\n"
+)
+CONSTRAINTS_PROPERTY = (
+    "class DatabaseWrapper:\n"
+    "    @cached_property\n"
+    "    def data_type_check_constraints(self):\n"
+    "        if self.features.supports_column_check_constraints:\n"
+    "            check_constraints = " + _CONSTRAINTS + "\n"
+    "            return check_constraints\n"
+    "        return {{}}\n"
+)
 VERSION_SOURCE = (
     "def mysql_version(self):\n"
     "    match = pattern.match(self.info)\n"

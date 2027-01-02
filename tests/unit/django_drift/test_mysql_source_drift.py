@@ -10,12 +10,15 @@ from tests.support.mysql_drift import EXPECTED_PORTED
 from tests.support.mysql_source_drift import (
     APPLY_SERVER_INFO_SOURCE,
     COMPOSED_SOURCES,
+    CONSTRAINTS_DICT,
+    CONSTRAINTS_PROPERTY,
     SAME_ASSIGNMENTS,
     SAME_FUNCTIONS,
     SERVER_DATA_SOURCE,
     VERSION_SOURCE,
     composed_classes_pair,
     composed_classes_pair_of,
+    constraints_differ,
     dict_shape_of,
     differing_assignments,
     differing_functions,
@@ -62,6 +65,46 @@ def test_the_ported_methods_have_the_ast_of_djangos():
     differing = differing_functions()
     # then
     assert differing == []
+
+
+@pytest.mark.parametrize(
+    ("version", "source"),
+    [((6, 1), CONSTRAINTS_PROPERTY), ((6, 2), CONSTRAINTS_DICT), ((7, 0), CONSTRAINTS_DICT)],
+    ids=["6.1", "6.2", "7.0"],
+)
+def test_the_check_constraints_match_in_the_form_of_each_django_version(version, source):
+    # when
+    differs = constraints_differ(source.format(limit=0), version)
+    # then
+    assert differs is False
+
+
+@pytest.mark.parametrize(
+    ("version", "source"),
+    [
+        ((6, 1), CONSTRAINTS_DICT.format(limit=0)),
+        ((6, 1), CONSTRAINTS_PROPERTY.format(limit=1)),
+        ((6, 1), CONSTRAINTS_PROPERTY.format(limit=0).replace("@cached_property", "@property")),
+        ((6, 2), CONSTRAINTS_PROPERTY.format(limit=0)),
+        ((6, 2), CONSTRAINTS_DICT.format(limit=1)),
+        ((6, 2), CONSTRAINTS_DICT.format(limit=0).replace("Small", "Tiny")),
+        ((6, 2), "class DatabaseWrapper: ..."),
+    ],
+    ids=[
+        "6.1-dict",
+        "6.1-value",
+        "6.1-decorator",
+        "6.2-property",
+        "6.2-value",
+        "6.2-key",
+        "6.2-absent",
+    ],
+)
+def test_check_constraints_in_another_form_or_with_other_entries_are_noticed(version, source):
+    # when
+    differs = constraints_differ(source, version)
+    # then
+    assert differs is True
 
 
 def test_the_ported_class_attributes_have_the_value_of_djangos():

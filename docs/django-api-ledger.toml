@@ -666,7 +666,7 @@ names = [
     "server_version_re",
 ]
 used_by = ["src/asyncopation/compile/mysql.py", "src/asyncopation/_django/mysql.py"]
-reason = "Ported into the compile-only wrapper (PR #68; mysql.base imports MySQLdb, so it is never imported; the asyncmy driver's own ports of mysql.base are the rows below): the DatabaseWrapper attributes SQL generation reads; `mysql_server_data` is injected from MySQLServerInfo instead of queried, `server_version_re` is a plain re.compile and `cached_property` is functools' (Django's django.utils.functional one is deprecated on main) (ADR-0008 Decision 5)"
+reason = "Ported into the compile-only wrapper (PR #68; mysql.base imports MySQLdb, so it is never imported; the asyncmy driver's own ports of mysql.base are the rows below): the DatabaseWrapper attributes SQL generation reads; `mysql_server_data` is injected from MySQLServerInfo instead of queried, `server_version_re` is a plain re.compile and `cached_property` is functools' (Django's django.utils.functional one is deprecated on main); `data_type_check_constraints` is a plain dict with the same entries on Django main, and the drift tests expect that form from 6.2 on (ADR-0008 Decision 5)"
 verified_against = "6.1.4"
 ported = true
 
